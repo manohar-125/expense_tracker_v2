@@ -7,7 +7,6 @@
     "scheme": "expensetracker",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
-    "newArchEnabled": true,
     "splash": {
       "image": "./assets/icon.png",
       "resizeMode": "contain",
@@ -24,7 +23,18 @@
       "bundleIdentifier": "com.manohar.finledger"
     },
     "plugins": [
-      "expo-router"
-    ]
+      "expo-router",
+      "expo-font"
+    ],
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "46b47d0f-0b37-4caf-8d97-49953afe72a6"
+      }
+    }
   }
 }
