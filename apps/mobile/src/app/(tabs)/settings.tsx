@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -14,6 +14,7 @@ import * as Haptics from 'expo-haptics';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { getApiBaseUrl, clearApiCache, fetchFromApi } from '../../services/api';
+import { flushSyncQueue, subscribeSyncState } from '../../services/syncQueue';
 
 export default function SettingsScreen() {
   const { colors, themeMode, setThemeMode } = useTheme();
@@ -33,6 +34,15 @@ export default function SettingsScreen() {
     message?: string;
   }>({ status: 'idle' });
   const [cacheCleared, setCacheCleared] = useState(false);
+  const [syncState, setSyncState] = useState<{
+    pendingCount: number;
+    lastSyncAt: string | null;
+    syncing: boolean;
+  }>({ pendingCount: 0, lastSyncAt: null, syncing: false });
+
+  useEffect(() => {
+    return subscribeSyncState(setSyncState);
+  }, []);
 
   const baseUrl = getApiBaseUrl();
 
@@ -95,7 +105,7 @@ export default function SettingsScreen() {
 
     const startTime = Date.now();
     try {
-      await fetchFromApi('/categories', { skipCache: true, timeoutMs: 3000 });
+      await fetchFromApi('/categories', { skipCache: true, timeoutMs: 45000 });
       const duration = Date.now() - startTime;
       setPingResult({
         status: 'success',
@@ -125,6 +135,26 @@ export default function SettingsScreen() {
     clearApiCache();
     setCacheCleared(true);
     setTimeout(() => setCacheCleared(false), 2500);
+  };
+
+  const handleManualSync = async () => {
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch {}
+    const result = await flushSyncQueue(getApiBaseUrl, () => clearApiCache());
+    if (result.remaining === 0) {
+      Alert.alert(
+        'Cloud Sync Complete',
+        result.synced > 0
+          ? `Pushed ${result.synced} queued update(s) to Neon DB.`
+          : 'All entries are already up to date in Neon DB.',
+      );
+    } else {
+      Alert.alert(
+        'Sync Deferred',
+        `${result.remaining} update(s) still queued and will auto-retry every 3 hours.`,
+      );
+    }
   };
 
   return (
@@ -368,11 +398,17 @@ export default function SettingsScreen() {
           </View>
           <View style={styles.diagRow}>
             <Text style={[styles.diagLabel, { color: colors.textSecondary }]}>TCP Timeout</Text>
-            <Text style={[styles.diagValue, { color: colors.text }]}>5.0s (AbortController)</Text>
+            <Text style={[styles.diagValue, { color: colors.text }]}>45.0s (Cold-Start Safe)</Text>
           </View>
           <View style={styles.diagRow}>
             <Text style={[styles.diagLabel, { color: colors.textSecondary }]}>Database</Text>
-            <Text style={[styles.diagValue, { color: colors.text }]}>SQLite (Indexed)</Text>
+            <Text style={[styles.diagValue, { color: colors.text }]}>PostgreSQL (Neon Cloud)</Text>
+          </View>
+          <View style={styles.diagRow}>
+            <Text style={[styles.diagLabel, { color: colors.textSecondary }]}>Auto-Sync Interval</Text>
+            <Text style={[styles.diagValue, { color: colors.text }]}>
+              Every 3h ({syncState.pendingCount} pending)
+            </Text>
           </View>
 
           <View style={styles.diagActionRow}>
@@ -387,7 +423,17 @@ export default function SettingsScreen() {
                 <Ionicons name="pulse" size={15} color="#fff" />
               )}
               <Text style={styles.pingBtnText}>
-                {testingPing ? 'Pinging...' : 'Test Server Connectivity'}
+                {testingPing ? 'Pinging...' : 'Test Server'}
+              </Text>
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.purgeBtn, { borderColor: colors.border }]}
+              onPress={handleManualSync}
+              disabled={syncState.syncing}
+            >
+              <Text style={[styles.purgeBtnText, { color: colors.primary }]}>
+                {syncState.syncing ? 'Syncing...' : 'Sync Now'}
               </Text>
             </TouchableOpacity>
 
@@ -396,7 +442,7 @@ export default function SettingsScreen() {
               onPress={handleClearCache}
             >
               <Text style={[styles.purgeBtnText, { color: colors.textSecondary }]}>
-                {cacheCleared ? 'Cache Purged!' : 'Purge Cache'}
+                {cacheCleared ? 'Purged!' : 'Purge Cache'}
               </Text>
             </TouchableOpacity>
           </View>

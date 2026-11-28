@@ -1,5 +1,6 @@
 import { Platform, NativeModules } from 'react-native';
 import Constants from 'expo-constants';
+import { enqueueMutation } from './syncQueue';
 
 /**
  * Dynamically resolves the API host:
@@ -87,6 +88,23 @@ function extractApiErrorMessage(rawText: string, status: number): string {
   return rawText;
 }
 
+export const DEFAULT_API_TIMEOUT_MS = 45000;
+
+function isQueueableMutation(method: string, endpoint: string): boolean {
+  if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return false;
+  if (endpoint.startsWith('/auth/') || endpoint === '/expenses/parse-text') return false;
+  return true;
+}
+
+class HttpStatusError extends Error {
+  constructor(
+    message: string,
+    public readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
 export async function fetchFromApi<T>(
   endpoint: string,
   options?: RequestInit & { skipCache?: boolean; timeoutMs?: number },
@@ -94,7 +112,7 @@ export async function fetchFromApi<T>(
   const method = (options?.method || 'GET').toUpperCase();
   const baseUrl = getApiBaseUrl();
   const url = `${baseUrl}${endpoint}`;
-  const timeoutMs = options?.timeoutMs || 5000;
+  const timeoutMs = options?.timeoutMs || DEFAULT_API_TIMEOUT_MS;
 
   // If GET and cached and fresh, return cached data immediately
   const cacheKey = `${method}:${endpoint}`;
@@ -125,7 +143,7 @@ export async function fetchFromApi<T>(
 
     if (!res.ok) {
       const errorText = await res.text();
-      throw new Error(extractApiErrorMessage(errorText, res.status));
+      throw new HttpStatusError(extractApiErrorMessage(errorText, res.status), res.status);
     }
 
     const data = await res.json();
@@ -146,6 +164,22 @@ export async function fetchFromApi<T>(
         console.warn(`[Network] Offline/timeout for ${endpoint}, using stale cache.`);
         return stale.data as T;
       }
+    }
+
+    const isRetryableNetworkFailure =
+      !(error instanceof HttpStatusError && error.status >= 400 && error.status < 500);
+
+    if (isRetryableNetworkFailure && isQueueableMutation(method, endpoint)) {
+      const bodyStr = typeof options?.body === 'string' ? options.body : undefined;
+      const queued = await enqueueMutation({
+        endpoint,
+        method,
+        body: bodyStr,
+        headers: options?.headers as Record<string, string> | undefined,
+      });
+      apiCache.clear();
+      const parsedBody = bodyStr ? JSON.parse(bodyStr) : {};
+      return { ...parsedBody, id: queued.id, _queuedOffline: true } as T;
     }
 
     if (

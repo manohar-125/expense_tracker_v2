@@ -1,12 +1,28 @@
 {
   "expo": {
-    "name": "Expense Tracker",
+    "name": "FinLedger",
     "slug": "expense-tracker",
     "version": "1.0.0",
     "orientation": "portrait",
     "scheme": "expensetracker",
+    "icon": "./assets/icon.png",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,
+    "splash": {
+      "image": "./assets/icon.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#1B4332"
+    },
+    "android": {
+      "package": "com.manohar.finledger",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#1B4332"
+      }
+    },
+    "ios": {
+      "bundleIdentifier": "com.manohar.finledger"
+    },
     "plugins": [
       "expo-router"
     ]

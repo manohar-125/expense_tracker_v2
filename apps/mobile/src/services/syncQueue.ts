@@ -1,0 +1,204 @@
+import { Platform, AppState, AppStateStatus } from 'react-native';
+import { File, Paths } from 'expo-file-system';
+
+export const SYNC_INTERVAL_MS = 3 * 60 * 60 * 1000; // 3 hours
+const WEB_STORAGE_KEY = 'finledger_sync_queue_v1';
+const WEB_LAST_SYNC_KEY = 'finledger_last_sync_at_v1';
+const QUEUE_FILENAME = 'finledger-sync-queue.json';
+
+export interface QueuedMutation {
+  id: string;
+  endpoint: string;
+  method: string;
+  body?: string;
+  headers?: Record<string, string>;
+  createdAt: string;
+}
+
+type SyncListener = (state: { pendingCount: number; lastSyncAt: string | null; syncing: boolean }) => void;
+
+const listeners = new Set<SyncListener>();
+let memoryQueue: QueuedMutation[] = [];
+let lastSyncAt: string | null = null;
+let isFlushing = false;
+let autoSyncStarted = false;
+
+function getNativeQueueFile(): File {
+  return new File(Paths.document, QUEUE_FILENAME);
+}
+
+async function readQueue(): Promise<QueuedMutation[]> {
+  try {
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        const raw = window.localStorage.getItem(WEB_STORAGE_KEY);
+        if (raw) {
+          memoryQueue = JSON.parse(raw);
+          return memoryQueue;
+        }
+      }
+      return memoryQueue;
+    }
+
+    const file = getNativeQueueFile();
+    if (!file.exists) {
+      return memoryQueue;
+    }
+    const raw = await file.text();
+    memoryQueue = raw ? JSON.parse(raw) : [];
+    return memoryQueue;
+  } catch {
+    return memoryQueue;
+  }
+}
+
+async function writeQueue(items: QueuedMutation[]): Promise<void> {
+  memoryQueue = items;
+  try {
+    const serialized = JSON.stringify(items);
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(WEB_STORAGE_KEY, serialized);
+      }
+    } else {
+      const file = getNativeQueueFile();
+      file.write(serialized);
+    }
+  } catch {
+    // Keep in memory if disk write fails
+  }
+  notifyListeners();
+}
+
+function notifyListeners() {
+  const snapshot = {
+    pendingCount: memoryQueue.length,
+    lastSyncAt,
+    syncing: isFlushing,
+  };
+  listeners.forEach((listener) => listener(snapshot));
+}
+
+export function subscribeSyncState(listener: SyncListener): () => void {
+  listeners.add(listener);
+  void readQueue().then(() => {
+    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage && !lastSyncAt) {
+      lastSyncAt = window.localStorage.getItem(WEB_LAST_SYNC_KEY);
+    }
+    listener({
+      pendingCount: memoryQueue.length,
+      lastSyncAt,
+      syncing: isFlushing,
+    });
+  });
+  return () => {
+    listeners.delete(listener);
+  };
+}
+
+export async function enqueueMutation(item: Omit<QueuedMutation, 'id' | 'createdAt'>): Promise<QueuedMutation> {
+  const queue = await readQueue();
+  const entry: QueuedMutation = {
+    ...item,
+    id: `pending_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+    createdAt: new Date().toISOString(),
+  };
+  await writeQueue([...queue, entry]);
+  return entry;
+}
+
+export async function flushSyncQueue(
+  getBaseUrl: () => string,
+  onFlushed?: () => void,
+): Promise<{ synced: number; remaining: number }> {
+  if (isFlushing) {
+    return { synced: 0, remaining: memoryQueue.length };
+  }
+
+  const queue = await readQueue();
+  if (queue.length === 0) {
+    return { synced: 0, remaining: 0 };
+  }
+
+  isFlushing = true;
+  notifyListeners();
+
+  const remaining: QueuedMutation[] = [];
+  let synced = 0;
+  const baseUrl = getBaseUrl();
+
+  try {
+    for (let i = 0; i < queue.length; i++) {
+      const item = queue[i];
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 45000);
+      try {
+        const res = await fetch(`${baseUrl}${item.endpoint}`, {
+          method: item.method,
+          body: item.body,
+          signal: controller.signal,
+          headers: {
+            'Content-Type': 'application/json',
+            ...item.headers,
+          },
+        });
+        clearTimeout(timer);
+
+        // Drop item on success or non-retryable 4xx validation error
+        if (res.ok || (res.status >= 400 && res.status < 500)) {
+          synced++;
+        } else {
+          remaining.push(...queue.slice(i));
+          break;
+        }
+      } catch {
+        clearTimeout(timer);
+        remaining.push(...queue.slice(i));
+        break;
+      }
+    }
+
+    await writeQueue(remaining);
+
+    if (synced > 0) {
+      lastSyncAt = new Date().toISOString();
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(WEB_LAST_SYNC_KEY, lastSyncAt);
+      }
+      onFlushed?.();
+    }
+  } finally {
+    isFlushing = false;
+    notifyListeners();
+  }
+
+  return { synced, remaining: remaining.length };
+}
+
+export function startAutoSync(getBaseUrl: () => string, onFlushed?: () => void): () => void {
+  if (autoSyncStarted) {
+    return () => {};
+  }
+  autoSyncStarted = true;
+
+  // Initial flush on launch
+  void flushSyncQueue(getBaseUrl, onFlushed);
+
+  // Periodic sync every 3 hours
+  const intervalId = setInterval(() => {
+    void flushSyncQueue(getBaseUrl, onFlushed);
+  }, SYNC_INTERVAL_MS);
+
+  // Also flush when app returns to foreground
+  const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
+    if (nextState === 'active') {
+      void flushSyncQueue(getBaseUrl, onFlushed);
+    }
+  });
+
+  return () => {
+    autoSyncStarted = false;
+    clearInterval(intervalId);
+    appStateSub.remove();
+  };
+}
