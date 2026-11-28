@@ -8,6 +8,7 @@ import {
   TextInput,
   Alert,
   ActivityIndicator,
+  Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -135,6 +136,24 @@ export default function SettingsScreen() {
     clearApiCache();
     setCacheCleared(true);
     setTimeout(() => setCacheCleared(false), 2500);
+  };
+
+  const handlePinWidget = async () => {
+    try {
+      const { requestPinWidget } = require('react-native-android-widget');
+      const accepted = await requestPinWidget({ widgetName: 'QuickAddWidget' });
+      if (!accepted) {
+        Alert.alert(
+          'Add from Launcher',
+          'Long-press your Android home screen, tap Widgets, and drag "FinLedger Quick Add" onto your screen.',
+        );
+      }
+    } catch {
+      Alert.alert(
+        'Development / APK Build Required',
+        'Home screen widgets work in your EAS APK or development build (not Expo Go). Long-press your home screen to add "FinLedger Quick Add".',
+      );
+    }
   };
 
   const handleManualSync = async () => {
@@ -466,6 +485,26 @@ export default function SettingsScreen() {
           ) : null}
         </View>
       </View>
+
+      {/* 4. Android Home Screen Widget */}
+      {Platform.OS === 'android' ? (
+        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+          <View style={styles.cardHeader}>
+            <Ionicons name="apps-outline" size={20} color={colors.primary} />
+            <Text style={[styles.cardTitle, { color: colors.text }]}>Home Screen Quick Widget</Text>
+          </View>
+          <Text style={[styles.sectionSubtitle, { color: colors.textSecondary }]}>
+            Pin the Quick Expense & Saving keypad widget directly to your Android home screen (EAS APK / dev build).
+          </Text>
+          <TouchableOpacity
+            style={[styles.authSubmitBtn, { backgroundColor: colors.primary }]}
+            onPress={handlePinWidget}
+            activeOpacity={0.85}
+          >
+            <Text style={styles.authSubmitText}>Pin Quick Add Widget</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
 
       <View style={{ height: 40 }} />
     </ScrollView>
