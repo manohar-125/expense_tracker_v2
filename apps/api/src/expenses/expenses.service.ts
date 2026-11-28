@@ -1,0 +1,516 @@
+import { Injectable, NotFoundException } from '@nestjs/common';
+import { PrismaService } from '../prisma.service';
+
+@Injectable()
+export class ExpensesService {
+  constructor(private prisma: PrismaService) {}
+
+  private roundCurrency(val: number): number {
+    return Math.round((val + Number.EPSILON) * 100) / 100;
+  }
+
+  async findAll(query?: {
+    month?: string;
+    categoryId?: string;
+    subCategoryId?: string;
+    vendorId?: string;
+    paymentMethod?: string;
+    search?: string;
+  }) {
+    const where: any = { deletedAt: null };
+
+    if (query?.month) where.expenseDate = { startsWith: query.month };
+    if (query?.categoryId) where.categoryId = query.categoryId;
+    if (query?.subCategoryId) where.subCategoryId = query.subCategoryId;
+    if (query?.vendorId) where.vendorId = query.vendorId;
+    if (query?.paymentMethod) where.paymentMethod = query.paymentMethod;
+    if (query?.search) {
+      where.OR = [
+        { description: { contains: query.search } },
+        { billNumber: { contains: query.search } },
+        { notes: { contains: query.search } },
+      ];
+    }
+
+    const expenses = await this.prisma.expense.findMany({
+      where,
+      orderBy: { expenseDate: 'desc' },
+      include: {
+        category: { select: { id: true, name: true, icon: true, color: true } },
+        subCategory: { select: { id: true, name: true, icon: true, color: true } },
+        vendor: { select: { id: true, name: true } },
+      },
+    });
+
+    return expenses.map((exp) => ({
+      ...exp,
+      categoryName: exp.category?.name || 'Uncategorized',
+      categoryIcon: exp.category?.icon || 'folder',
+      categoryColor: exp.category?.color || '#6366f1',
+      subCategoryName: exp.subCategory?.name || 'General',
+      vendorName: exp.vendor?.name || null,
+    }));
+  }
+
+  async findOne(id: string) {
+    const expense = await this.prisma.expense.findFirst({
+      where: { id, deletedAt: null },
+      include: {
+        category: { select: { id: true, name: true, icon: true, color: true } },
+        subCategory: { select: { id: true, name: true, icon: true, color: true } },
+        vendor: { select: { id: true, name: true } },
+      },
+    });
+    if (!expense) throw new NotFoundException('Expense not found');
+    return {
+      ...expense,
+      categoryName: expense.category?.name || 'Uncategorized',
+      categoryIcon: expense.category?.icon || 'folder',
+      categoryColor: expense.category?.color || '#6366f1',
+      subCategoryName: expense.subCategory?.name || 'General',
+      vendorName: expense.vendor?.name || null,
+    };
+  }
+
+  async create(data: {
+    expenseDate: string;
+    categoryId: string;
+    subCategoryId?: string;
+    amount: number;
+    description?: string;
+    vendorId?: string;
+    paymentMethod: string;
+    paymentStatus?: string;
+    billNumber?: string;
+    notes?: string;
+  }) {
+    const cleanAmount = this.roundCurrency(Number(data.amount) || 0);
+
+    let subCategoryId = data.subCategoryId;
+    if (!subCategoryId) {
+      const generalSub = await this.prisma.subCategory.findFirst({
+        where: { categoryId: data.categoryId, name: 'General', deletedAt: null },
+      });
+      if (generalSub) subCategoryId = generalSub.id;
+    }
+
+    return this.prisma.expense.create({
+      data: {
+        expenseDate: data.expenseDate,
+        categoryId: data.categoryId,
+        subCategoryId,
+        amount: cleanAmount,
+        description: data.description,
+        vendorId: data.vendorId,
+        paymentMethod: data.paymentMethod || 'UPI / GPay / PhonePe',
+        paymentStatus: data.paymentStatus || 'Paid',
+        billNumber: data.billNumber,
+        notes: data.notes,
+      },
+      include: {
+        category: { select: { id: true, name: true, icon: true, color: true } },
+        subCategory: { select: { id: true, name: true, icon: true } },
+      },
+    });
+  }
+
+  async update(
+    id: string,
+    data: {
+      expenseDate?: string;
+      categoryId?: string;
+      subCategoryId?: string;
+      amount?: number;
+      description?: string;
+      vendorId?: string;
+      paymentMethod?: string;
+      paymentStatus?: string;
+      billNumber?: string;
+      notes?: string;
+    },
+  ) {
+    await this.findOne(id);
+    const updateData: any = { ...data };
+    if (data.amount !== undefined) {
+      updateData.amount = this.roundCurrency(Number(data.amount) || 0);
+    }
+
+    return this.prisma.expense.update({
+      where: { id },
+      data: updateData,
+      include: {
+        category: { select: { id: true, name: true, icon: true, color: true } },
+        subCategory: { select: { id: true, name: true, icon: true } },
+      },
+    });
+  }
+
+  async remove(id: string) {
+    await this.findOne(id);
+    return this.prisma.expense.update({
+      where: { id },
+      data: { deletedAt: new Date() },
+    });
+  }
+
+  async getSummary(month?: string) {
+    const selectedMonth = month || new Date().toISOString().slice(0, 7);
+    const [yearStr, monthStr] = selectedMonth.split('-');
+    const y = parseInt(yearStr, 10);
+    const m = parseInt(monthStr, 10);
+    const startDate = new Date(y, m - 1, 1, 0, 0, 0, 0);
+    const endDate = new Date(y, m, 0, 23, 59, 59, 999);
+
+    const [expenses, categories, subCategories, monthlyBudgetRecord, savingsEntries] = await Promise.all([
+      this.prisma.expense.findMany({
+        where: { deletedAt: null, expenseDate: { startsWith: selectedMonth } },
+        orderBy: { expenseDate: 'asc' },
+        include: {
+          category: { select: { id: true, name: true, icon: true, color: true, monthlyBudgetLimit: true } },
+          subCategory: { select: { id: true, name: true, icon: true } },
+        },
+      }),
+      this.prisma.category.findMany({
+        where: { deletedAt: null, isArchived: false },
+      }),
+      this.prisma.subCategory.findMany({
+        where: { deletedAt: null, isArchived: false },
+      }),
+      this.prisma.monthlyBudget.findUnique({
+        where: { month: selectedMonth },
+      }),
+      this.prisma.savedEntry.findMany({
+        where: { savedAt: { gte: startDate, lte: endDate } },
+        orderBy: { savedAt: 'desc' },
+        include: {
+          category: { select: { id: true, name: true, icon: true, color: true } },
+          subCategory: { select: { id: true, name: true } },
+        },
+      }),
+    ]);
+
+    const totalAmount = this.roundCurrency(expenses.reduce((sum, e) => sum + e.amount, 0));
+    const count = expenses.length;
+
+    const catMap = new Map(categories.map((c) => [c.id, c]));
+    const subMap = new Map(subCategories.map((s) => [s.id, s]));
+
+    const catBreakdownMap: Record<
+      string,
+      {
+        id: string;
+        name: string;
+        icon: string;
+        color: string;
+        budgetLimit: number;
+        amount: number;
+        count: number;
+        subCategories: Record<string, { id: string; name: string; amount: number; count: number }>;
+      }
+    > = {};
+
+    for (const exp of expenses) {
+      const cat = catMap.get(exp.categoryId);
+      const catId = exp.categoryId;
+      if (!catBreakdownMap[catId]) {
+        catBreakdownMap[catId] = {
+          id: catId,
+          name: cat?.name || 'Other',
+          icon: cat?.icon || 'folder',
+          color: cat?.color || '#6366f1',
+          budgetLimit: cat?.monthlyBudgetLimit || 0,
+          amount: 0,
+          count: 0,
+          subCategories: {},
+        };
+      }
+      catBreakdownMap[catId].amount = this.roundCurrency(catBreakdownMap[catId].amount + exp.amount);
+      catBreakdownMap[catId].count += 1;
+
+      const subId = exp.subCategoryId || 'general';
+      const subName = exp.subCategory?.name || subMap.get(subId)?.name || 'General';
+      if (!catBreakdownMap[catId].subCategories[subId]) {
+        catBreakdownMap[catId].subCategories[subId] = { id: subId, name: subName, amount: 0, count: 0 };
+      }
+      catBreakdownMap[catId].subCategories[subId].amount = this.roundCurrency(
+        catBreakdownMap[catId].subCategories[subId].amount + exp.amount,
+      );
+      catBreakdownMap[catId].subCategories[subId].count += 1;
+    }
+
+    const categoryBreakdown = Object.values(catBreakdownMap)
+      .map((item) => ({
+        id: item.id,
+        name: item.name,
+        icon: item.icon,
+        color: item.color,
+        amount: item.amount,
+        count: item.count,
+        budgetLimit: item.budgetLimit,
+        budgetPercent: item.budgetLimit > 0 ? Math.round((item.amount / item.budgetLimit) * 100) : null,
+        percentage: totalAmount > 0 ? Math.round((item.amount / totalAmount) * 100) : 0,
+        subCategories: Object.values(item.subCategories)
+          .map((sub) => ({
+            ...sub,
+            percentage: item.amount > 0 ? Math.round((sub.amount / item.amount) * 100) : 0,
+          }))
+          .sort((a, b) => b.amount - a.amount),
+      }))
+      .sort((a, b) => b.amount - a.amount);
+
+    const byPaymentMethod: Record<string, number> = {};
+    const dailyMap: Record<string, number> = {};
+    for (const exp of expenses) {
+      byPaymentMethod[exp.paymentMethod] = this.roundCurrency((byPaymentMethod[exp.paymentMethod] || 0) + exp.amount);
+      dailyMap[exp.expenseDate] = this.roundCurrency((dailyMap[exp.expenseDate] || 0) + exp.amount);
+    }
+
+    const dailyTrend = Object.entries(dailyMap).map(([date, amount]) => ({
+      date,
+      dayNum: parseInt(date.slice(8, 10), 10),
+      amount,
+    }));
+
+    const monthlyBudget = monthlyBudgetRecord?.totalBudget || 50000;
+    const budgetRemaining = this.roundCurrency(Math.max(0, monthlyBudget - totalAmount));
+    const budgetSpentPercent = monthlyBudget > 0 ? Math.min(100, Math.round((totalAmount / monthlyBudget) * 100)) : 0;
+
+    const now = new Date();
+    const isCurrentMonth = now.getFullYear() === y && now.getMonth() + 1 === m;
+    const totalDaysInMonth = new Date(y, m, 0).getDate();
+    const currentDay = isCurrentMonth ? now.getDate() : totalDaysInMonth;
+    const daysRemaining = isCurrentMonth ? Math.max(0, totalDaysInMonth - currentDay) : 0;
+
+    const dailyAverage = currentDay > 0 ? this.roundCurrency(totalAmount / currentDay) : 0;
+    const projectedMonthlySpend = this.roundCurrency(dailyAverage * totalDaysInMonth);
+    const safeDailyPace = daysRemaining > 0 ? this.roundCurrency(budgetRemaining / daysRemaining) : 0;
+
+    const topExpense = expenses.length > 0
+      ? expenses.reduce((max, e) => (e.amount > max.amount ? e : max), expenses[0])
+      : null;
+
+    const totalSaved = this.roundCurrency(savingsEntries.reduce((sum, s) => sum + s.amount, 0));
+    const savingsCount = savingsEntries.length;
+    const totalConsidered = totalAmount + totalSaved;
+    const savingsToSpendRatio = totalConsidered > 0 ? Math.round((totalSaved / totalConsidered) * 100) : 0;
+
+    const saveDatesSet = new Set(
+      savingsEntries.map((e) => {
+        const d = new Date(e.savedAt);
+        return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      }),
+    );
+    let streakDays = 0;
+    for (let i = 0; i < 30; i++) {
+      const d = new Date(now.getFullYear(), now.getMonth(), now.getDate() - i);
+      const dateStr = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      if (saveDatesSet.has(dateStr)) {
+        streakDays++;
+      } else if (i === 0) {
+        continue;
+      } else {
+        break;
+      }
+    }
+
+    return {
+      month: selectedMonth,
+      totalAmount,
+      count,
+      monthlyBudget,
+      budgetRemaining,
+      budgetSpentPercent,
+      dailyAverage,
+      projectedMonthlySpend,
+      safeDailyPace,
+      daysRemaining,
+      categoryBreakdown,
+      byPaymentMethod,
+      dailyTrend,
+      topExpense: topExpense
+        ? {
+            id: topExpense.id,
+            description: topExpense.description || topExpense.category?.name || 'Expense',
+            amount: topExpense.amount,
+            date: topExpense.expenseDate,
+            categoryName: topExpense.category?.name,
+            subCategoryName: topExpense.subCategory?.name,
+          }
+        : null,
+      savings: {
+        totalSaved,
+        savingsCount,
+        savingsToSpendRatio,
+        streakDays: Math.max(streakDays, savingsCount > 0 ? 1 : 0),
+        recent: savingsEntries.slice(0, 5),
+      },
+    };
+  }
+
+  async parseRawText(text: string) {
+    if (!text || !text.trim()) return null;
+
+    const cleanText = text.trim();
+    let amount: number | null = null;
+    let vendor: string | null = null;
+    let paymentMethod = 'UPI / GPay / PhonePe';
+    let billNumber: string | null = null;
+
+    const amountMatch = cleanText.match(/(?:rs\.?|inr|₹|debited|spent|paid)\s*[:]?\s*([0-9]+(?:,[0-9]+)*(?:\.[0-9]+)?)/i);
+    if (amountMatch?.[1]) {
+      amount = parseFloat(amountMatch[1].replace(/,/g, ''));
+    } else {
+      const numMatch = cleanText.match(/(?:^|\s)([0-9]+(?:\.[0-9]{1,2})?)(?:\s|$)/);
+      if (numMatch?.[1]) amount = parseFloat(numMatch[1]);
+    }
+
+    if (/cash/i.test(cleanText)) paymentMethod = 'Cash';
+    else if (/credit\s*card/i.test(cleanText)) paymentMethod = 'Credit Card';
+    else if (/debit\s*card/i.test(cleanText)) paymentMethod = 'Debit Card';
+    else if (/net\s*banking/i.test(cleanText)) paymentMethod = 'Net Banking';
+
+    const vendorMatch = cleanText.match(/(?:to|at|vendor|paid to|spent on)\s+([A-Za-z0-9\s&'-]+?)(?:\s+via|\s+on|\s+ref|\s+dated|\.|\,|$)/i);
+    if (vendorMatch?.[1]) vendor = vendorMatch[1].trim();
+
+    const refMatch = cleanText.match(/(?:ref|txn|rrn|upi ref|bill)[:\s]*([A-Za-z0-9]+)/i);
+    if (refMatch?.[1]) billNumber = refMatch[1].trim();
+
+    const categories = await this.prisma.category.findMany({
+      where: { deletedAt: null, isArchived: false },
+      include: { subCategories: { where: { deletedAt: null, isArchived: false } } },
+    });
+
+    const lower = cleanText.toLowerCase();
+    let targetCatName = 'Food & Dining';
+    let targetSubName = 'General';
+
+    if (/swiggy|zomato/i.test(lower)) {
+      targetCatName = 'Food & Dining';
+      targetSubName = 'Swiggy / Zomato';
+    } else if (/blinkit|zepto|grocer|instamart|bigbasket|nature's basket/i.test(lower)) {
+      targetCatName = 'Food & Dining';
+      targetSubName = 'Groceries & Blinkit';
+    } else if (/coffee|starbucks|chai|tea|cafe|blue tokai|snack|bakery/i.test(lower)) {
+      targetCatName = 'Food & Dining';
+      targetSubName = 'Coffee & Snacks';
+    } else if (/food|lunch|dinner|restaurant|pizza|burger|eat|meal|dine/i.test(lower)) {
+      targetCatName = 'Food & Dining';
+      targetSubName = 'Dining Out';
+    } else if (/uber|ola|rapido|cab|auto|taxi/i.test(lower)) {
+      targetCatName = 'Transport';
+      targetSubName = 'Cab / Auto (Uber/Ola)';
+    } else if (/fuel|petrol|diesel|iocl|hpcl|bpcl|shell/i.test(lower)) {
+      targetCatName = 'Transport';
+      targetSubName = 'Fuel (Petrol/Diesel)';
+    } else if (/metro|bus|bmtc|dmrc|irctc|train/i.test(lower)) {
+      targetCatName = 'Transport';
+      targetSubName = 'Metro & Bus';
+    } else if (/flight|indigo|air india|vistara|spicejet|airport/i.test(lower)) {
+      targetCatName = 'Transport';
+      targetSubName = 'Flights';
+    } else if (/electricity|power|bescom|tata power|adani/i.test(lower)) {
+      targetCatName = 'Bills & Utilities';
+      targetSubName = 'Electricity';
+    } else if (/wifi|internet|airtel|jio|vi|recharge|broadband|mobile bill/i.test(lower)) {
+      targetCatName = 'Bills & Utilities';
+      targetSubName = 'Wi-Fi & Mobile Recharge';
+    } else if (/rent|society|maintenance/i.test(lower)) {
+      targetCatName = 'Bills & Utilities';
+      targetSubName = 'House Rent';
+    } else if (/netflix|spotify|hotstar|prime|youtube premium|subscription/i.test(lower)) {
+      targetCatName = 'Bills & Utilities';
+      targetSubName = 'Subscriptions (OTT/Apps)';
+    } else if (/amazon|flipkart|myntra|zara|h&m|clothing|fashion|ajio/i.test(lower)) {
+      targetCatName = 'Shopping';
+      targetSubName = 'Clothing & Fashion';
+    } else if (/croma|reliance digital|electronics|apple|gadget|laptop|phone/i.test(lower)) {
+      targetCatName = 'Shopping';
+      targetSubName = 'Electronics & Gadgets';
+    } else if (/aws|gcp|cloud|github|openai|figma|slack|notion|saas|software/i.test(lower)) {
+      targetCatName = 'Business & Ops';
+      targetSubName = 'Software & SaaS';
+    } else if (/doctor|hospital|apollo|1mg|pharmacy|meds|medicine/i.test(lower)) {
+      targetCatName = 'Health & Fitness';
+      targetSubName = 'Doctor & Pharmacy';
+    } else if (/gym|cult|fitness|workout|protein/i.test(lower)) {
+      targetCatName = 'Health & Fitness';
+      targetSubName = 'Fitness & Gym';
+    }
+
+    let matchedCat = categories.find((c) => {
+      const cName = c.name.toLowerCase();
+      const tName = targetCatName.toLowerCase();
+      return (
+        cName === tName ||
+        cName.includes(tName) ||
+        tName.includes(cName) ||
+        (tName.includes('food') && cName.includes('food')) ||
+        (tName.includes('transport') && (cName.includes('transport') || cName.includes('travel'))) ||
+        (tName.includes('bill') && (cName.includes('util') || cName.includes('bill'))) ||
+        (tName.includes('shop') && cName.includes('shop')) ||
+        (tName.includes('business') && (cName.includes('business') || cName.includes('office')))
+      );
+    });
+    if (!matchedCat && categories.length > 0) matchedCat = categories[0];
+
+    let matchedSubId: string | undefined;
+    let matchedSubName: string | undefined;
+    if (matchedCat && matchedCat.subCategories.length > 0) {
+      const sub = matchedCat.subCategories.find(
+        (s) =>
+          s.name.toLowerCase().includes(targetSubName.toLowerCase()) ||
+          targetSubName.toLowerCase().includes(s.name.toLowerCase()),
+      );
+      const fallback = sub || matchedCat.subCategories.find((s) => s.name.toLowerCase() === 'general') || matchedCat.subCategories[0];
+      matchedSubId = fallback.id;
+      matchedSubName = fallback.name;
+    }
+
+    return {
+      amount: amount || 0,
+      description: vendor ? `Payment to ${vendor}` : cleanText.slice(0, 45),
+      vendorName: vendor,
+      categoryId: matchedCat ? matchedCat.id : undefined,
+      categoryName: matchedCat ? matchedCat.name : targetCatName,
+      subCategoryId: matchedSubId,
+      subCategoryName: matchedSubName,
+      paymentMethod,
+      billNumber,
+      notes: cleanText,
+      expenseDate: new Date().toISOString().slice(0, 10),
+    };
+  }
+
+  async exportCsv(month?: string) {
+    const expenses = await this.findAll({ month });
+    const headers = [
+      'ID',
+      'Date',
+      'Category',
+      'Sub-Category',
+      'Vendor',
+      'Amount (INR)',
+      'Payment Method',
+      'Payment Status',
+      'Bill Number',
+      'Description',
+      'Notes',
+    ];
+
+    const rows = expenses.map((e) => [
+      `"${e.id}"`,
+      `"${e.expenseDate}"`,
+      `"${e.categoryName}"`,
+      `"${e.subCategoryName || ''}"`,
+      `"${e.vendorName || ''}"`,
+      e.amount,
+      `"${e.paymentMethod}"`,
+      `"${e.paymentStatus}"`,
+      `"${e.billNumber || ''}"`,
+      `"${(e.description || '').replace(/"/g, '""')}"`,
+      `"${(e.notes || '').replace(/"/g, '""')}"`,
+    ]);
+
+    return [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');
+  }
+}

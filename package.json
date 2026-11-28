@@ -1,0 +1,14 @@
+{
+  "name": "expense-tracker",
+  "version": "1.0.0",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "start:api": "npm --workspace=apps/api run start:dev",
+    "start:mobile": "npm --workspace=apps/mobile run start",
+    "build": "npm --workspace=packages/shared run build && npm --workspace=apps/api run build"
+  }
+}

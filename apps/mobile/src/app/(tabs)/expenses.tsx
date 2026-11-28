@@ -1,0 +1,874 @@
+import React, { useState, useCallback, useEffect } from 'react';
+import {
+  View,
+  Text,
+  StyleSheet,
+  FlatList as RNFlatList,
+  TextInput,
+  TouchableOpacity,
+  RefreshControl as RNRefreshControl,
+  ScrollView,
+  Platform,
+} from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
+import { useFocusEffect, useRouter } from 'expo-router';
+import * as Haptics from 'expo-haptics';
+import { expenseService, ExpenseItem } from '../../features/expenses/expenseService';
+import { savingsService } from '../../services/savingsService';
+import { categoryService } from '../../services/categoryService';
+import { MonthScroller } from '../../components/MonthScroller';
+import { CategoryIcon } from '../../components/CategoryIcon';
+import { theme } from '../../theme/colors';
+import { useTheme } from '../../context/ThemeContext';
+import { clearApiCache } from '../../services/api';
+import { Category, SavedEntry } from '@expense-tracker/shared';
+
+const FlatList = RNFlatList as any;
+const RefreshControl = RNRefreshControl as any;
+
+export default function ExpensesScreen() {
+  const router = useRouter();
+  const { colors, isDark } = useTheme();
+  const currentMonthKey = new Date().toISOString().slice(0, 7);
+  const [selectedMonth, setSelectedMonth] = useState(currentMonthKey);
+
+  // Activity Tab: 'expenses' | 'saved' | 'all'
+  const [activeTab, setActiveTab] = useState<'expenses' | 'saved' | 'all'>('expenses');
+
+  // Filters
+  const [selectedCategoryId, setSelectedCategoryId] = useState<string>('all');
+  const [selectedSubCategoryId, setSelectedSubCategoryId] = useState<string>('all');
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+
+  // Debounce search input by 250ms
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedSearch(search);
+    }, 250);
+    return () => clearTimeout(timer);
+  }, [search]);
+
+  // Data
+  const [expenses, setExpenses] = useState<ExpenseItem[]>([]);
+  const [savings, setSavings] = useState<SavedEntry[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [refreshing, setRefreshing] = useState(false);
+
+  const loadCategories = () => {
+    categoryService
+      .getAll()
+      .then((cats) => setCategories(cats))
+      .catch(() => { });
+  };
+
+  useEffect(() => {
+    loadCategories();
+  }, []);
+
+  const loadData = useCallback(async () => {
+    try {
+      const [expData, savData] = await Promise.all([
+        expenseService.getAll({
+          month: selectedMonth,
+          categoryId: selectedCategoryId === 'all' ? undefined : selectedCategoryId,
+          subCategoryId: selectedSubCategoryId === 'all' ? undefined : selectedSubCategoryId,
+          search: debouncedSearch.trim() || undefined,
+        }),
+        savingsService.getAll(selectedMonth),
+      ]);
+      setExpenses(expData);
+      setSavings(savData);
+    } catch (e) {
+      console.log('Error loading ledger:', e);
+    }
+  }, [selectedMonth, selectedCategoryId, selectedSubCategoryId, debouncedSearch]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadData();
+    }, [loadData]),
+  );
+
+  const onRefresh = async () => {
+    setRefreshing(true);
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch { }
+    clearApiCache();
+    await loadData();
+    setRefreshing(false);
+  };
+
+  const handleSelectCategory = (catId: string) => {
+    try {
+      Haptics.selectionAsync();
+    } catch { }
+    setSelectedCategoryId(catId);
+    setSelectedSubCategoryId('all');
+  };
+
+  const handleSelectSubCategory = (subId: string) => {
+    try {
+      Haptics.selectionAsync();
+    } catch { }
+    setSelectedSubCategoryId(subId);
+  };
+
+  const activeCategory = categories.find((c) => c.id === selectedCategoryId);
+  const subCategories = activeCategory?.subCategories || [];
+
+  const totalFilteredSpent = expenses.reduce((sum, item) => sum + item.amount, 0);
+  const totalFilteredSaved = savings.reduce((sum, item) => sum + item.amount, 0);
+
+  // Combined list for "all"
+  const combinedList = [
+    ...expenses.map((e) => {
+      return {
+        itemType: 'expense' as const,
+        id: e.id,
+        date: e.expenseDate,
+        amount: e.amount,
+        title: e.description || e.categoryName || 'Expense',
+        categoryName: e.categoryName,
+        categoryColor: e.categoryColor,
+        subCategoryName: e.subCategoryName,
+        vendorName: e.vendorName,
+        paymentMethod: e.paymentMethod,
+        billNumber: e.billNumber,
+      };
+    }),
+    ...savings.map((s) => ({
+      itemType: 'saved' as const,
+      id: s.id,
+      date: typeof s.savedAt === 'string' ? s.savedAt.slice(0, 10) : new Date(s.savedAt).toISOString().slice(0, 10),
+      amount: s.amount,
+      title: s.title,
+      categoryName: s.category?.name || 'Mindful Win',
+      categoryColor: theme.colors.savingsPrimary,
+      subCategoryName: s.subCategory?.name,
+      vendorName: s.temptationSource,
+      paymentMethod: 'Mindful Win ✨',
+      billNumber: null,
+    })),
+  ].sort((a, b) => b.date.localeCompare(a.date));
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {/* Month Selector */}
+      <MonthScroller
+        selectedMonth={selectedMonth}
+        onSelectMonth={(month) => setSelectedMonth(month)}
+      />
+
+      {/* Mode Switcher Tabs */}
+      <View style={[styles.tabContainer, { backgroundColor: colors.background }]}>
+        <View style={[styles.tabTrack, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+          <TouchableOpacity
+            style={[styles.tabBtn, activeTab === 'expenses' && { backgroundColor: colors.outflow }]}
+            onPress={() => {
+              try {
+                Haptics.selectionAsync();
+              } catch { }
+              setActiveTab('expenses');
+            }}
+          >
+            <Text
+              style={[
+                styles.tabBtnText,
+                { color: activeTab === 'expenses' ? '#ffffff' : colors.textSecondary },
+              ]}
+              numberOfLines={1}
+            >
+              Outflows ({expenses.length})
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.tabBtn, activeTab === 'saved' && { backgroundColor: colors.savingsPrimary }]}
+            onPress={() => {
+              try {
+                Haptics.selectionAsync();
+              } catch { }
+              setActiveTab('saved');
+            }}
+          >
+            <Text
+              style={[
+                styles.tabBtnText,
+                { color: activeTab === 'saved' ? '#ffffff' : colors.textSecondary },
+              ]}
+              numberOfLines={1}
+            >
+              Saved ✨ ({savings.length})
+            </Text>
+          </TouchableOpacity>
+
+          <TouchableOpacity
+            style={[styles.tabBtn, activeTab === 'all' && { backgroundColor: colors.primary }]}
+            onPress={() => {
+              try {
+                Haptics.selectionAsync();
+              } catch { }
+              setActiveTab('all');
+            }}
+          >
+            <Text
+              style={[
+                styles.tabBtnText,
+                { color: activeTab === 'all' ? '#ffffff' : colors.textSecondary },
+              ]}
+              numberOfLines={1}
+            >
+              All Flow
+            </Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {/* Search Input */}
+      <View style={[styles.searchBar, { backgroundColor: colors.card, borderBottomColor: colors.cardBorder }]}>
+        <Ionicons name="search" size={16} color={colors.textMuted} style={styles.searchIcon} />
+        <TextInput
+          style={[styles.searchInput, { color: colors.text }]}
+          placeholder="Search merchant, notes, invoice #..."
+          placeholderTextColor={colors.textMuted}
+          value={search}
+          onChangeText={setSearch}
+          onSubmitEditing={loadData}
+          returnKeyType="search"
+        />
+        {Boolean(search.length > 0) ? (
+          <TouchableOpacity
+            onPress={() => {
+              setSearch('');
+              loadData();
+            }}
+          >
+            <Ionicons name="close-circle" size={16} color={colors.textMuted} />
+          </TouchableOpacity>
+        ) : null}
+      </View>
+
+      {/* Level 1: High-Level Category Filter Pills */}
+      <View style={styles.categoryFilterContainer}>
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          contentContainerStyle={styles.filterScroll}
+        >
+          <TouchableOpacity
+            style={[styles.filterPill, selectedCategoryId === 'all' && styles.filterPillActive]}
+            onPress={() => handleSelectCategory('all')}
+          >
+            <Text
+              style={[
+                styles.filterPillText,
+                selectedCategoryId === 'all' && styles.filterPillTextActive,
+              ]}
+            >
+              All
+            </Text>
+          </TouchableOpacity>
+
+          {categories.map((c) => {
+            const isSelected = selectedCategoryId === c.id;
+            return (
+              <TouchableOpacity
+                key={c.id}
+                style={[
+                  styles.filterPill,
+                  isSelected && { backgroundColor: c.color || theme.colors.primary, borderColor: c.color || theme.colors.primary },
+                ]}
+                onPress={() => handleSelectCategory(isSelected ? 'all' : c.id)}
+              >
+                <Text
+                  style={[
+                    styles.filterPillText,
+                    isSelected && styles.filterPillTextActive,
+                  ]}
+                >
+                  {c.name}
+                </Text>
+              </TouchableOpacity>
+            );
+          })}
+        </ScrollView>
+      </View>
+
+      {/* Level 2: Low-Level Sub-Category Drill-Down Pills */}
+      {Boolean(selectedCategoryId !== 'all' && subCategories.length > 0) ? (
+        <View style={styles.subCategoryFilterContainer}>
+          <Text style={styles.subFilterPrefix}>SUB:</Text>
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.subFilterScroll}
+          >
+            <TouchableOpacity
+              style={[
+                styles.subFilterPill,
+                selectedSubCategoryId === 'all' && styles.subFilterPillActive,
+              ]}
+              onPress={() => handleSelectSubCategory('all')}
+            >
+              <Text
+                style={[
+                  styles.subFilterPillText,
+                  selectedSubCategoryId === 'all' && styles.subFilterPillTextActive,
+                ]}
+              >
+                All
+              </Text>
+            </TouchableOpacity>
+
+            {subCategories.map((sub) => {
+              const isSelected = selectedSubCategoryId === sub.id;
+              return (
+                <TouchableOpacity
+                  key={sub.id}
+                  style={[
+                    styles.subFilterPill,
+                    isSelected && styles.subFilterPillActive,
+                  ]}
+                  onPress={() => handleSelectSubCategory(isSelected ? 'all' : sub.id)}
+                >
+                  <Text
+                    style={[
+                      styles.subFilterPillText,
+                      isSelected && styles.subFilterPillTextActive,
+                    ]}
+                  >
+                    {sub.name}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
+
+      {/* Summary Outflow & Saved Strip */}
+      <View style={[styles.summaryRow, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        <View style={styles.summaryKpi}>
+          <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>Total Outflow</Text>
+          <Text style={[styles.summaryValueSpent, { color: colors.outflow }]}>
+            ₹{Math.round(totalFilteredSpent).toLocaleString('en-IN')}
+          </Text>
+        </View>
+
+        <View style={[styles.summaryDivider, { backgroundColor: colors.divider }]} />
+
+        <View style={styles.summaryKpi}>
+          <Text style={[styles.summaryLabel, { color: colors.textSecondary }]}>Wealth Kept ✨</Text>
+          <Text style={[styles.summaryValueSaved, { color: colors.success }]}>
+            ₹{Math.round(totalFilteredSaved).toLocaleString('en-IN')}
+          </Text>
+        </View>
+      </View>
+
+      {/* Main Ledger List */}
+      {activeTab === 'expenses' ? (
+        <FlatList
+          data={expenses}
+          keyExtractor={(item: ExpenseItem) => item.id}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+          contentContainerStyle={styles.listContent}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Ionicons name="receipt-outline" size={38} color={colors.textMuted} />
+              <Text style={[styles.emptyText, { color: colors.textSecondary }]}>No matching expenses found.</Text>
+              <TouchableOpacity
+                style={[styles.addBtn, { backgroundColor: colors.primary }]}
+                onPress={() => router.push('/(tabs)/add')}
+              >
+                <Text style={styles.addBtnText}>+ Log Expense</Text>
+              </TouchableOpacity>
+            </View>
+          }
+          renderItem={({ item }: { item: ExpenseItem }) => {
+            const displayTotal = item.amount;
+
+            return (
+              <TouchableOpacity
+                style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                onPress={() => router.push(`/expense/${item.id}`)}
+                activeOpacity={0.7}
+              >
+                <CategoryIcon categoryName={item.categoryName} size={38} />
+
+                <View style={styles.cardDetails}>
+                  <Text style={[styles.description, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">
+                    {item.description || item.categoryName || 'Expense'}
+                  </Text>
+                  <Text style={[styles.meta, { color: colors.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">
+                    {item.expenseDate} • {item.categoryName}
+                    {item.subCategoryName ? ` › ${item.subCategoryName}` : ''}
+                    {item.vendorName ? ` • ${item.vendorName}` : ''}
+                  </Text>
+                  <View style={styles.badgeRow}>
+                    <View style={[styles.payBadge, { backgroundColor: colors.cardElevated }]}>
+                      <Text style={[styles.payBadgeText, { color: colors.textSecondary }]}>{item.paymentMethod}</Text>
+                    </View>
+                    {item.billNumber ? (
+                      <View style={[styles.billBadge, { backgroundColor: colors.cardElevated }]}>
+                        <Text style={[styles.billBadgeText, { color: colors.textMuted }]}>#{item.billNumber}</Text>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+
+                <View style={styles.amountContainer}>
+                  <Text
+                    style={[styles.amount, { color: colors.outflow }]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                  >
+                    -₹{Math.round(displayTotal).toLocaleString('en-IN')}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            );
+          }}
+        />
+      ) : null}
+
+      {activeTab === 'saved' ? (
+        <FlatList
+          data={savings}
+          keyExtractor={(item: SavedEntry) => item.id}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+          contentContainerStyle={styles.listContent}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Ionicons name="sparkles-outline" size={38} color="#F59E0B" />
+              <Text style={styles.emptyText}>No mindful saves logged this month.</Text>
+              <TouchableOpacity
+                style={styles.addSaveBtn}
+                onPress={() => router.push('/(tabs)/add')}
+              >
+                <Text style={styles.addSaveBtnText}>+ Claim Mindful Win ✨</Text>
+              </TouchableOpacity>
+            </View>
+          }
+          renderItem={({ item }: { item: SavedEntry }) => (
+            <View style={[styles.card, styles.cardSaved, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+              <View style={[styles.savedTrophyIconWrap, { backgroundColor: colors.savingsGoldLight }]}>
+                <Ionicons name="trophy" size={18} color={colors.savingsGold} />
+              </View>
+
+              <View style={styles.cardDetails}>
+                <Text style={[styles.description, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">
+                  {item.title}
+                </Text>
+                <Text style={[styles.meta, { color: colors.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">
+                  {typeof item.savedAt === 'string' ? item.savedAt.slice(0, 10) : ''} •{' '}
+                  {item.temptationSource || 'Impulse Resisted'}
+                  {item.category?.name ? ` › ${item.category.name}` : ''}
+                </Text>
+                <View style={styles.badgeRow}>
+                  <View style={[styles.savedPillBadge, { backgroundColor: colors.successLight }]}>
+                    <Text style={[styles.savedPillBadgeText, { color: colors.success }]}>Wealth Kept ✨</Text>
+                  </View>
+                </View>
+              </View>
+
+              <View style={styles.amountContainer}>
+                <Text
+                  style={[styles.amountSaved, { color: colors.success }]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.75}
+                >
+                  +₹{Math.round(item.amount).toLocaleString('en-IN')}
+                </Text>
+              </View>
+            </View>
+          )}
+        />
+      ) : null}
+
+      {activeTab === 'all' ? (
+        <FlatList
+          data={combinedList}
+          keyExtractor={(item: any) => `${item.itemType}-${item.id}`}
+          refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+          contentContainerStyle={styles.listContent}
+          initialNumToRender={10}
+          maxToRenderPerBatch={10}
+          windowSize={5}
+          removeClippedSubviews={Platform.OS === 'android'}
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Ionicons name="documents-outline" size={38} color={colors.textMuted} />
+              <Text style={[styles.emptyText, { color: colors.textSecondary }]}>No activity found for this period.</Text>
+              <TouchableOpacity
+                style={[styles.addBtn, { backgroundColor: colors.primary }]}
+                onPress={() => router.push('/(tabs)/add')}
+              >
+                <Text style={styles.addBtnText}>+ Log Activity</Text>
+              </TouchableOpacity>
+            </View>
+          }
+          renderItem={({ item }: any) => {
+            const isSaved = item.itemType === 'saved';
+            return (
+              <TouchableOpacity
+                style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+                onPress={() => {
+                  if (!isSaved) router.push(`/expense/${item.id}`);
+                }}
+                activeOpacity={0.7}
+              >
+                {isSaved ? (
+                  <View style={[styles.savedTrophyIconWrap, { backgroundColor: colors.savingsGoldLight }]}>
+                    <Ionicons name="trophy" size={18} color={colors.savingsGold} />
+                  </View>
+                ) : (
+                  <CategoryIcon categoryName={item.categoryName} size={38} />
+                )}
+
+                <View style={styles.cardDetails}>
+                  <Text style={[styles.description, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">
+                    {item.title}
+                  </Text>
+                  <Text style={[styles.meta, { color: colors.textSecondary }]} numberOfLines={1} ellipsizeMode="tail">
+                    {item.date} • {item.categoryName}
+                    {item.subCategoryName ? ` › ${item.subCategoryName}` : ''}
+                    {item.vendorName ? ` • ${item.vendorName}` : ''}
+                  </Text>
+                  <View style={styles.badgeRow}>
+                    <View style={[isSaved ? styles.savedPillBadge : styles.payBadge, { backgroundColor: isSaved ? colors.successLight : colors.cardElevated }]}>
+                      <Text style={[isSaved ? styles.savedPillBadgeText : styles.payBadgeText, { color: isSaved ? colors.success : colors.textSecondary }]}>
+                        {item.paymentMethod}
+                      </Text>
+                    </View>
+                  </View>
+                </View>
+
+                <View style={styles.amountContainer}>
+                  <Text
+                    style={[
+                      isSaved ? styles.amountSaved : styles.amount,
+                      { color: isSaved ? colors.success : colors.outflow },
+                    ]}
+                    numberOfLines={1}
+                    adjustsFontSizeToFit
+                    minimumFontScale={0.75}
+                  >
+                    {isSaved ? '+' : '-'}₹{Math.round(item.amount).toLocaleString('en-IN')}
+                  </Text>
+                </View>
+              </TouchableOpacity>
+            );
+          }}
+        />
+      ) : null}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: {
+    flex: 1,
+    backgroundColor: theme.colors.background,
+  },
+  tabContainer: {
+    paddingHorizontal: theme.spacing.lg,
+    paddingVertical: 8,
+    backgroundColor: theme.colors.background,
+  },
+  tabTrack: {
+    flexDirection: 'row',
+    backgroundColor: theme.colors.card,
+    borderRadius: theme.radius.md,
+    padding: 3,
+    gap: 4,
+    borderWidth: 1,
+    borderColor: theme.colors.cardBorder,
+  },
+  tabBtn: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: theme.radius.sm,
+    alignItems: 'center',
+  },
+  tabBtnActive: {
+    backgroundColor: theme.colors.primary,
+  },
+  tabBtnActiveSaved: {
+    backgroundColor: theme.colors.savingsPrimary,
+  },
+  tabBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: theme.colors.textSecondary,
+  },
+  tabBtnTextActive: {
+    color: '#ffffff',
+  },
+  searchBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    backgroundColor: theme.colors.inputBackground,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.cardBorder,
+    gap: 8,
+  },
+  searchIcon: {
+    marginRight: 2,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    color: theme.colors.text,
+    paddingVertical: 2,
+  },
+  categoryFilterContainer: {
+    backgroundColor: theme.colors.background,
+    paddingVertical: 8,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.cardBorder,
+  },
+  filterScroll: {
+    paddingHorizontal: theme.spacing.lg,
+    gap: 6,
+  },
+  filterPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 6,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.colors.cardElevated,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  filterPillActive: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
+  },
+  filterPillText: {
+    fontSize: 11,
+    fontWeight: '600',
+    color: theme.colors.textSecondary,
+  },
+  filterPillTextActive: {
+    color: '#ffffff',
+    fontWeight: '700',
+  },
+  subCategoryFilterContainer: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.background,
+    paddingVertical: 6,
+    paddingHorizontal: theme.spacing.lg,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.cardBorder,
+  },
+  subFilterPrefix: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: theme.colors.textMuted,
+    marginRight: 8,
+    letterSpacing: 0.5,
+  },
+  subFilterScroll: {
+    gap: 6,
+  },
+  subFilterPill: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: theme.radius.pill,
+    backgroundColor: theme.colors.cardElevated,
+    borderWidth: 1,
+    borderColor: theme.colors.border,
+  },
+  subFilterPillActive: {
+    backgroundColor: theme.colors.primary,
+    borderColor: theme.colors.primary,
+  },
+  subFilterPillText: {
+    fontSize: 10,
+    fontWeight: '600',
+    color: theme.colors.textSecondary,
+  },
+  subFilterPillTextActive: {
+    color: '#ffffff',
+    fontWeight: '700',
+  },
+  summaryRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.card,
+    paddingVertical: 10,
+    paddingHorizontal: theme.spacing.lg,
+    borderBottomWidth: 1,
+    borderBottomColor: theme.colors.cardBorder,
+  },
+  summaryKpi: {
+    flex: 1,
+    alignItems: 'center',
+  },
+  summaryDivider: {
+    width: 1,
+    height: 24,
+    backgroundColor: theme.colors.divider,
+  },
+  summaryLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    color: theme.colors.textMuted,
+    textTransform: 'uppercase',
+    letterSpacing: 0.4,
+  },
+  summaryValueSpent: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: theme.colors.text,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  summaryValueSaved: {
+    fontSize: 15,
+    fontWeight: '800',
+    color: theme.colors.savingsPrimary,
+    marginTop: 2,
+    fontVariant: ['tabular-nums'],
+  },
+  listContent: {
+    padding: theme.spacing.lg,
+    paddingBottom: 40,
+    gap: 10,
+  },
+  card: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: theme.colors.card,
+    borderRadius: theme.radius.lg,
+    padding: 14,
+    borderWidth: 1,
+    borderColor: theme.colors.cardBorder,
+  },
+  cardSaved: {
+    borderColor: 'rgba(16, 185, 129, 0.25)',
+  },
+  cardDetails: {
+    flex: 1,
+    marginLeft: 12,
+    marginRight: 10,
+  },
+  description: {
+    fontSize: 13,
+    fontWeight: '700',
+    color: theme.colors.text,
+  },
+  meta: {
+    fontSize: 11,
+    color: theme.colors.textSecondary,
+    marginTop: 2,
+  },
+  badgeRow: {
+    flexDirection: 'row',
+    gap: 6,
+    marginTop: 6,
+  },
+  payBadge: {
+    backgroundColor: theme.colors.cardElevated,
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  payBadgeText: {
+    fontSize: 9,
+    fontWeight: '600',
+    color: theme.colors.textSecondary,
+  },
+  billBadge: {
+    backgroundColor: 'rgba(99, 102, 241, 0.15)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  billBadgeText: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: theme.colors.primary,
+  },
+  savedPillBadge: {
+    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    paddingHorizontal: 6,
+    paddingVertical: 2,
+    borderRadius: 4,
+  },
+  savedPillBadgeText: {
+    fontSize: 9,
+    fontWeight: '700',
+    color: theme.colors.savingsPrimary,
+  },
+  savedTrophyIconWrap: {
+    width: 38,
+    height: 38,
+    borderRadius: theme.radius.sm,
+    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    alignItems: 'center',
+    justifyContent: 'center',
+    flexShrink: 0,
+  },
+  amountContainer: {
+    alignItems: 'flex-end',
+    flexShrink: 0,
+  },
+  amount: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: theme.colors.text,
+    fontVariant: ['tabular-nums'],
+  },
+  amountSaved: {
+    fontSize: 14,
+    fontWeight: '800',
+    color: theme.colors.savingsPrimary,
+    fontVariant: ['tabular-nums'],
+  },
+  emptyContainer: {
+    alignItems: 'center',
+    paddingVertical: 40,
+    gap: 10,
+  },
+  emptyText: {
+    fontSize: 13,
+    color: theme.colors.textMuted,
+  },
+  addBtn: {
+    backgroundColor: theme.colors.primary,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: theme.radius.md,
+  },
+  addBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
+  addSaveBtn: {
+    backgroundColor: theme.colors.savingsPrimary,
+    paddingHorizontal: 16,
+    paddingVertical: 9,
+    borderRadius: theme.radius.md,
+  },
+  addSaveBtnText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
+});

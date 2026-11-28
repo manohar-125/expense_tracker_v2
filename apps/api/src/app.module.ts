@@ -1,0 +1,23 @@
+import { Module } from '@nestjs/common';
+import { AuthModule } from './auth/auth.module';
+import { CategoriesModule } from './categories/categories.module';
+import { VendorsModule } from './vendors/vendors.module';
+import { ExpensesModule } from './expenses/expenses.module';
+import { BudgetsModule } from './budgets/budgets.module';
+import { SavingsModule } from './savings/savings.module';
+import { InvestmentsModule } from './investments/investments.module';
+import { PrismaService } from './prisma.service';
+
+@Module({
+  imports: [
+    AuthModule,
+    CategoriesModule,
+    VendorsModule,
+    ExpensesModule,
+    BudgetsModule,
+    SavingsModule,
+    InvestmentsModule,
+  ],
+  providers: [PrismaService],
+})
+export class AppModule {}

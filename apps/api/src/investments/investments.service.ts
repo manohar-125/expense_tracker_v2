@@ -1,0 +1,221 @@
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
+import { PrismaService } from '../prisma.service';
+
+export interface CreateInvestmentDto {
+  userId?: string;
+  assetType: string;
+  platformName: string;
+  planName: string;
+  investedAmount: number;
+  currentValue?: number;
+  interestOrRate?: number;
+  unitLabel?: string;
+  investedDate: string | Date;
+  maturityDate?: string | Date;
+  notes?: string;
+}
+
+export interface UpdateInvestmentDto {
+  assetType?: string;
+  platformName?: string;
+  planName?: string;
+  investedAmount?: number;
+  currentValue?: number;
+  interestOrRate?: number;
+  unitLabel?: string;
+  investedDate?: string | Date;
+  maturityDate?: string | Date;
+  notes?: string;
+}
+
+@Injectable()
+export class InvestmentsService {
+  constructor(private prisma: PrismaService) {}
+
+  private parseValidDate(val: string | Date, fieldName: string): Date {
+    const d = new Date(val);
+    if (!val || isNaN(d.getTime())) {
+      throw new BadRequestException(`Invalid ${fieldName}`);
+    }
+    return d;
+  }
+
+  async create(dto: CreateInvestmentDto) {
+    if (!dto.planName?.trim()) {
+      throw new BadRequestException('Plan name is required');
+    }
+    const investedAmount = Number(dto.investedAmount) || 0;
+    if (investedAmount <= 0) {
+      throw new BadRequestException('Invested amount must be positive');
+    }
+    const currentValue = dto.currentValue !== undefined && dto.currentValue !== null
+      ? Number(dto.currentValue)
+      : investedAmount;
+    const investedDate = this.parseValidDate(dto.investedDate, 'investedDate');
+    const maturityDate = dto.maturityDate ? this.parseValidDate(dto.maturityDate, 'maturityDate') : null;
+
+    return this.prisma.investment.create({
+      data: {
+        userId: dto.userId || null,
+        assetType: (dto.assetType || 'STOCK').toUpperCase(),
+        platformName: (dto.platformName || 'Direct').trim(),
+        planName: dto.planName.trim(),
+        investedAmount,
+        currentValue,
+        interestOrRate: dto.interestOrRate ? Number(dto.interestOrRate) : null,
+        unitLabel: dto.unitLabel?.trim() || null,
+        investedDate,
+        maturityDate,
+        notes: dto.notes?.trim() || null,
+      },
+    });
+  }
+
+  private buildDateRange(startDate?: string, endDate?: string) {
+    if (!startDate && !endDate) return undefined;
+    const dateFilter: any = {};
+    if (startDate) {
+      const s = new Date(startDate);
+      if (!isNaN(s.getTime())) dateFilter.gte = s;
+    }
+    if (endDate) {
+      const end = new Date(endDate);
+      if (!isNaN(end.getTime())) {
+        if (endDate.length <= 10) end.setHours(23, 59, 59, 999);
+        dateFilter.lte = end;
+      }
+    }
+    return Object.keys(dateFilter).length > 0 ? dateFilter : undefined;
+  }
+
+  async findAll(query?: {
+    assetType?: string;
+    startDate?: string;
+    endDate?: string;
+    search?: string;
+  }) {
+    const where: any = {};
+
+    if (query?.assetType && query.assetType !== 'ALL') {
+      where.assetType = query.assetType.toUpperCase();
+    }
+
+    const investedDate = this.buildDateRange(query?.startDate, query?.endDate);
+    if (investedDate) where.investedDate = investedDate;
+
+    if (query?.search && query.search.trim()) {
+      const term = query.search.trim();
+      where.OR = [
+        { platformName: { contains: term } },
+        { planName: { contains: term } },
+        { notes: { contains: term } },
+      ];
+    }
+
+    return this.prisma.investment.findMany({
+      where,
+      orderBy: { investedDate: 'desc' },
+    });
+  }
+
+  async getSummary(query?: { startDate?: string; endDate?: string }) {
+    const where: any = {};
+    const investedDate = this.buildDateRange(query?.startDate, query?.endDate);
+    if (investedDate) where.investedDate = investedDate;
+
+    const investments = await this.prisma.investment.findMany({
+      where,
+      orderBy: { investedDate: 'desc' },
+    });
+
+    let totalInvested = 0;
+    let totalCurrentValue = 0;
+
+    const breakdownMap: Record<
+      string,
+      { invested: number; currentValue: number; count: number }
+    > = {
+      GOLD: { invested: 0, currentValue: 0, count: 0 },
+      STOCK: { invested: 0, currentValue: 0, count: 0 },
+      BOND: { invested: 0, currentValue: 0, count: 0 },
+      FD: { invested: 0, currentValue: 0, count: 0 },
+    };
+
+    for (const inv of investments) {
+      const invVal = inv.investedAmount || 0;
+      const curVal = inv.currentValue !== null && inv.currentValue !== undefined
+        ? inv.currentValue
+        : invVal;
+
+      totalInvested += invVal;
+      totalCurrentValue += curVal;
+
+      const typeKey = (inv.assetType || 'STOCK').toUpperCase();
+      if (!breakdownMap[typeKey]) {
+        breakdownMap[typeKey] = { invested: 0, currentValue: 0, count: 0 };
+      }
+      breakdownMap[typeKey].invested += invVal;
+      breakdownMap[typeKey].currentValue += curVal;
+      breakdownMap[typeKey].count += 1;
+    }
+
+    const totalGainLoss = totalCurrentValue - totalInvested;
+    const totalGainLossPercent = totalInvested > 0
+      ? Number(((totalGainLoss / totalInvested) * 100).toFixed(2))
+      : 0;
+
+    const assetBreakdown = Object.entries(breakdownMap).map(([assetType, stats]) => {
+      const gainLoss = stats.currentValue - stats.invested;
+      const gainLossPercent = stats.invested > 0
+        ? Number(((gainLoss / stats.invested) * 100).toFixed(2))
+        : 0;
+      const percentageOfPortfolio = totalCurrentValue > 0
+        ? Number(((stats.currentValue / totalCurrentValue) * 100).toFixed(1))
+        : 0;
+
+      return {
+        assetType,
+        invested: Math.round(stats.invested * 100) / 100,
+        currentValue: Math.round(stats.currentValue * 100) / 100,
+        count: stats.count,
+        gainLoss: Math.round(gainLoss * 100) / 100,
+        gainLossPercent,
+        percentageOfPortfolio,
+      };
+    });
+
+    return {
+      totalInvested: Math.round(totalInvested * 100) / 100,
+      totalCurrentValue: Math.round(totalCurrentValue * 100) / 100,
+      totalGainLoss: Math.round(totalGainLoss * 100) / 100,
+      totalGainLossPercent,
+      assetBreakdown,
+    };
+  }
+
+  async findOne(id: string) {
+    const inv = await this.prisma.investment.findUnique({ where: { id } });
+    if (!inv) throw new NotFoundException(`Investment ${id} not found`);
+    return inv;
+  }
+
+  async update(id: string, dto: UpdateInvestmentDto) {
+    await this.findOne(id);
+    const data: any = { ...dto };
+    if (dto.investedAmount !== undefined) data.investedAmount = Number(dto.investedAmount);
+    if (dto.currentValue !== undefined) data.currentValue = Number(dto.currentValue);
+    if (dto.interestOrRate !== undefined) data.interestOrRate = Number(dto.interestOrRate);
+    if (dto.investedDate) data.investedDate = this.parseValidDate(dto.investedDate, 'investedDate');
+    if (dto.maturityDate) data.maturityDate = this.parseValidDate(dto.maturityDate, 'maturityDate');
+
+    return this.prisma.investment.update({
+      where: { id },
+      data,
+    });
+  }
+
+  async remove(id: string) {
+    await this.findOne(id);
+    return this.prisma.investment.delete({ where: { id } });
+  }
+}
