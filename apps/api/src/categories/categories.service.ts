@@ -1,153 +1,19 @@
 import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
-
-const DEFAULT_CATEGORY_PRESETS = [
-  {
-    name: 'Food & Dining',
-    icon: 'restaurant',
-    color: '#f59e0b',
-    monthlyBudgetLimit: 12000,
-    sortOrder: 1,
-    subs: [
-      'Groceries & Quick-Commerce',
-      'Swiggy / Zomato',
-      'Dining Out',
-      'Coffee & Snacks',
-      'Team / Client Meals',
-      'General',
-    ],
-  },
-  {
-    name: 'Housing & Bills',
-    icon: 'home',
-    color: '#eab308',
-    monthlyBudgetLimit: 15000,
-    sortOrder: 2,
-    subs: [
-      'House Rent',
-      'Society Maintenance',
-      'Electricity',
-      'Water & Gas (LPG/PNG)',
-      'Wi-Fi & Mobile Recharge',
-      'Maid / Cook & Home Help',
-      'Home Repairs',
-      'General',
-    ],
-  },
-  {
-    name: 'Transport & Travel',
-    icon: 'car-sport',
-    color: '#06b6d4',
-    monthlyBudgetLimit: 6000,
-    sortOrder: 3,
-    subs: [
-      'Fuel (Petrol/Diesel/EV)',
-      'Cab / Auto (Uber/Ola/Rapido)',
-      'Metro & Bus',
-      'Train & Rail (IRCTC)',
-      'Flights',
-      'Hotels & Stay',
-      'Tolls, Parking & FASTag',
-      'Vehicle Maintenance',
-      'General',
-    ],
-  },
-  {
-    name: 'Shopping & Personal',
-    icon: 'cart',
-    color: '#ec4899',
-    monthlyBudgetLimit: 8000,
-    sortOrder: 4,
-    subs: [
-      'Clothing & Footwear',
-      'Electronics & Gadgets',
-      'Home & Kitchen',
-      'Personal Care & Grooming',
-      'Books & Stationery',
-      'General',
-    ],
-  },
-  {
-    name: 'Health & Wellness',
-    icon: 'heart',
-    color: '#8b5cf6',
-    monthlyBudgetLimit: 5000,
-    sortOrder: 5,
-    subs: [
-      'Doctor & Clinic',
-      'Pharmacy & Medicines',
-      'Lab Tests & Diagnostics',
-      'Fitness, Gym & Sports',
-      'General',
-    ],
-  },
-  {
-    name: 'Entertainment & Subscriptions',
-    icon: 'film',
-    color: '#a855f7',
-    monthlyBudgetLimit: 4000,
-    sortOrder: 6,
-    subs: [
-      'OTT & App Subscriptions',
-      'Movies & Events',
-      'Games & Hobbies',
-      'Weekend Outings',
-      'General',
-    ],
-  },
-  {
-    name: 'Business & Ops',
-    icon: 'briefcase',
-    color: '#3b82f6',
-    monthlyBudgetLimit: 15000,
-    sortOrder: 7,
-    subs: [
-      'Software, SaaS & Cloud',
-      'Office Supplies & Equipment',
-      'Client Meetings',
-      'Business Travel',
-      'Marketing & Ads',
-      'Legal & Accounting',
-      'General',
-    ],
-  },
-  {
-    name: 'Finance, Insurance & Taxes',
-    icon: 'shield-checkmark',
-    color: '#10b981',
-    monthlyBudgetLimit: 10000,
-    sortOrder: 8,
-    subs: [
-      'Health / Life / Vehicle Insurance',
-      'EMIs & Loan Payments',
-      'Income Tax / GST / CA Fees',
-      'Bank & Card Charges',
-      'General',
-    ],
-  },
-  {
-    name: 'Gifts, Education & Misc',
-    icon: 'gift',
-    color: '#6366f1',
-    monthlyBudgetLimit: 4000,
-    sortOrder: 9,
-    subs: [
-      'Courses & Upskilling',
-      'Gifts & Celebrations',
-      'Donations & Charity',
-      'Family Support',
-      'Miscellaneous',
-      'General',
-    ],
-  },
-];
+import {
+  CANONICAL_CATEGORIES,
+  LEGACY_CATEGORY_ALIASES,
+  refineCategoriesForUser,
+} from './category-presets';
 
 @Injectable()
 export class CategoriesService {
+  private readonly inFlightRefinements = new Map<string, Promise<void>>();
+
   constructor(private prisma: PrismaService) {}
 
   async seedDefaultsForUser(userId: string) {
-    for (const cat of DEFAULT_CATEGORY_PRESETS) {
+    for (const cat of CANONICAL_CATEGORIES) {
       let existingCat = await this.prisma.category.findFirst({
         where: { userId, name: cat.name, deletedAt: null },
       });
@@ -178,7 +44,7 @@ export class CategoriesService {
               categoryId: existingCat.id,
               name: sub,
               icon: cat.icon,
-              sortOrder: subOrder++,
+              sortOrder: sub === 'General' ? 99 : subOrder++,
               isArchived: false,
             },
           });
@@ -215,6 +81,32 @@ export class CategoriesService {
     });
     if (count === 0) {
       await this.seedDefaultsForUser(userId);
+      return;
+    }
+
+    // Automatically upgrade/deduplicate legacy preset categories once per user
+    const legacyCount = await this.prisma.category.count({
+      where: {
+        userId,
+        deletedAt: null,
+        name: { in: LEGACY_CATEGORY_ALIASES },
+      },
+    });
+    if (legacyCount > 0) {
+      const existingJob = this.inFlightRefinements.get(userId);
+      if (existingJob) {
+        await existingJob;
+        return;
+      }
+      const job = this.prisma
+        .$transaction(async (tx) => {
+          await refineCategoriesForUser(tx, userId);
+        }, { timeout: 60000 })
+        .finally(() => {
+          this.inFlightRefinements.delete(userId);
+        });
+      this.inFlightRefinements.set(userId, job);
+      await job;
     }
   }
 

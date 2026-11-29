@@ -101,11 +101,17 @@ export default function AddScreen() {
       .then((cats) => {
         setCategories(cats);
         if (cats.length > 0) {
-          setSavedCategoryId((prev) => prev || cats[0].id);
-          const subs = cats[0].subCategories || [];
-          const gen = subs.find((s) => s.name.toLowerCase() === 'general');
-          if (gen) setSavedSubCategoryId((prev) => prev || gen.id);
-          else if (subs.length > 0) setSavedSubCategoryId((prev) => prev || subs[0].id);
+          setSavedCategoryId((prev) => {
+            const matched = prev ? cats.find((c) => c.id === prev) : undefined;
+            const target = matched || cats[0];
+            const subs = target.subCategories || [];
+            const gen = subs.find((s) => s.name.toLowerCase() === 'general');
+            const fallbackSubId = gen?.id || subs[0]?.id || null;
+            setSavedSubCategoryId((prevSub) =>
+              prevSub && subs.some((s) => s.id === prevSub) ? prevSub : fallbackSubId,
+            );
+            return target.id;
+          });
         }
       })
       .catch(() => {});

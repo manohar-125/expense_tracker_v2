@@ -140,7 +140,9 @@ export async function hydrateApiCache(userId: string): Promise<void> {
       const parsed = JSON.parse(raw) as Record<string, CacheEntry<any>>;
       for (const [k, v] of Object.entries(parsed)) {
         if (v && typeof v === 'object' && 'data' in v) {
-          apiCache.set(k, { data: v.data, timestamp: Number(v.timestamp) || 0 });
+          // Force background refresh of categories after app startup so schema/preset updates show up
+          const timestamp = k.startsWith('GET:/categories') ? 0 : Number(v.timestamp) || 0;
+          apiCache.set(k, { data: v.data, timestamp });
         }
       }
     }

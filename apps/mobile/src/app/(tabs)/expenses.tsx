@@ -69,7 +69,14 @@ export default function ExpensesScreen() {
     }
     categoryService
       .getAll()
-      .then((cats) => setCategories(cats))
+      .then((cats) => {
+        setCategories(cats);
+        setSelectedCategoryId((prevCat) => {
+          if (prevCat === 'all' || cats.some((c) => c.id === prevCat)) return prevCat;
+          setSelectedSubCategoryId('all');
+          return 'all';
+        });
+      })
       .catch(() => { });
   }, [isAuthenticated, user?.id]);
 

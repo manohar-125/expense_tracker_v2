@@ -97,13 +97,15 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
         setCategories(cats);
         if (cats.length > 0) {
           setCategoryId((prev) => {
-            if (prev) return prev;
-            const first = cats[0];
-            const subs = first.subCategories || [];
+            const matched = prev ? cats.find((c) => c.id === prev) : undefined;
+            const target = matched || cats[0];
+            const subs = target.subCategories || [];
             const gen = subs.find((s) => s.name.toLowerCase() === 'general');
-            if (gen) setSubCategoryId((s) => s || gen.id);
-            else if (subs.length > 0) setSubCategoryId((s) => s || subs[0].id);
-            return first.id;
+            const fallbackSubId = gen?.id || subs[0]?.id || '';
+            setSubCategoryId((prevSub) =>
+              prevSub && subs.some((s) => s.id === prevSub) ? prevSub : fallbackSubId,
+            );
+            return target.id;
           });
         }
       })
