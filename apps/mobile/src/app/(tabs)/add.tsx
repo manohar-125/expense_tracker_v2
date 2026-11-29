@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -9,6 +9,7 @@ import {
   Alert,
   ActivityIndicator,
   KeyboardAvoidingView as RNKeyboardAvoidingView,
+  Keyboard,
   Platform,
 } from 'react-native';
 
@@ -25,6 +26,11 @@ import { investmentService } from '../../services/investmentService';
 import { HierarchicalCategoryPicker } from '../../components/HierarchicalCategoryPicker';
 import { CelebrationToast } from '../../components/CelebrationToast';
 import { SignInPromptCard } from '../../components/SignInPromptCard';
+import {
+  CalendarDatePickerModal,
+  formatReadableDate,
+  toIsoDateString,
+} from '../../components/CalendarDatePickerModal';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 
@@ -50,10 +56,15 @@ export default function AddScreen() {
   const [savedCategoryId, setSavedCategoryId] = useState('');
   const [savedSubCategoryId, setSavedSubCategoryId] = useState<string | null>(null);
 
+  const savedScrollRef = useRef<any>(null);
+  const investScrollRef = useRef<any>(null);
+  const [calendarTarget, setCalendarTarget] = useState<'saved' | 'invested' | 'maturity' | null>(null);
+
   // Saved Form Fields
   const [savedAmount, setSavedAmount] = useState('');
   const [savedTitle, setSavedTitle] = useState('');
   const [temptationSource, setTemptationSource] = useState('Cooked at Home');
+  const [savedDate, setSavedDate] = useState(toIsoDateString(new Date()));
   const [savedNotes, setSavedNotes] = useState('');
   const [savingLoading, setSavingLoading] = useState(false);
 
@@ -65,7 +76,7 @@ export default function AddScreen() {
   const [currentValuation, setCurrentValuation] = useState('');
   const [interestOrRate, setInterestOrRate] = useState('');
   const [unitLabel, setUnitLabel] = useState('');
-  const [investedDate, setInvestedDate] = useState(new Date().toISOString().slice(0, 10));
+  const [investedDate, setInvestedDate] = useState(toIsoDateString(new Date()));
   const [maturityDate, setMaturityDate] = useState('');
   const [investmentNotes, setInvestmentNotes] = useState('');
   const [investmentLoading, setInvestmentLoading] = useState(false);
@@ -163,6 +174,7 @@ export default function AddScreen() {
         temptationSource,
         categoryId: savedCategoryId,
         subCategoryId: savedSubCategoryId || undefined,
+        savedAt: savedDate || undefined,
         notes: savedNotes.trim() || undefined,
       });
 
@@ -175,6 +187,7 @@ export default function AddScreen() {
       setSavedAmount('');
       setSavedTitle('');
       setSavedNotes('');
+      setSavedDate(toIsoDateString(new Date()));
     } catch (e: any) {
       Alert.alert('Error', e.message || 'Failed to record mindful win.');
     } finally {
@@ -243,6 +256,7 @@ export default function AddScreen() {
     <KeyboardAvoidingView
       style={[styles.screen, { backgroundColor: colors.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+      keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
     >
       {/* Classical 3-Way Mode Switcher */}
       {!authLoading && !isAuthenticated ? (
@@ -336,9 +350,13 @@ export default function AddScreen() {
       ) : mode === 'saved' ? (
         <View style={styles.savedWrapper}>
           <ScrollView
+            ref={savedScrollRef}
             style={styles.savedScroll}
             contentContainerStyle={styles.savedContent}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            automaticallyAdjustKeyboardInsets
+            showsVerticalScrollIndicator={false}
           >
             <View style={[styles.savedAmountCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               <Text style={[styles.savedAmountLabel, { color: colors.textMuted }]}>MONEY RESISTED</Text>
@@ -445,9 +463,30 @@ export default function AddScreen() {
                 placeholderTextColor={colors.textMuted}
                 value={savedTitle}
                 onChangeText={setSavedTitle}
+                onFocus={() => setTimeout(() => savedScrollRef.current?.scrollToEnd({ animated: true }), 180)}
               />
+
+              <Text style={[styles.fieldLabel, { color: colors.textSecondary, marginTop: 14 }]}>
+                DATE SAVED
+              </Text>
+              <TouchableOpacity
+                style={[
+                  styles.datePickerTrigger,
+                  { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
+                ]}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setCalendarTarget('saved');
+                }}
+                activeOpacity={0.75}
+              >
+                <Ionicons name="calendar-outline" size={16} color={colors.accent} />
+                <Text style={[styles.datePickerTriggerText, { color: colors.text }]}>
+                  {formatReadableDate(savedDate)}
+                </Text>
+                <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
+              </TouchableOpacity>
             </View>
-            <View style={{ height: 100 }} />
           </ScrollView>
 
           <View style={[styles.stickySavingsBar, { backgroundColor: colors.background, borderTopColor: colors.cardBorder }]}>
@@ -474,9 +513,13 @@ export default function AddScreen() {
         /* Investment Entry Form */
         <View style={styles.savedWrapper}>
           <ScrollView
+            ref={investScrollRef}
             style={styles.savedScroll}
             contentContainerStyle={styles.savedContent}
             keyboardShouldPersistTaps="handled"
+            keyboardDismissMode="on-drag"
+            automaticallyAdjustKeyboardInsets
+            showsVerticalScrollIndicator={false}
           >
             {/* Principal Investment Hero Card */}
             <View style={[styles.savedAmountCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
@@ -603,6 +646,7 @@ export default function AddScreen() {
                 placeholderTextColor={colors.textMuted}
                 value={platformName}
                 onChangeText={setPlatformName}
+                onFocus={() => setTimeout(() => investScrollRef.current?.scrollTo({ y: 260, animated: true }), 180)}
               />
 
               <Text style={[styles.fieldLabel, { color: colors.textSecondary, marginTop: 14 }]}>
@@ -617,6 +661,7 @@ export default function AddScreen() {
                 placeholderTextColor={colors.textMuted}
                 value={planName}
                 onChangeText={setPlanName}
+                onFocus={() => setTimeout(() => investScrollRef.current?.scrollTo({ y: 340, animated: true }), 180)}
               />
 
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
@@ -632,6 +677,7 @@ export default function AddScreen() {
                     keyboardType="numeric"
                     value={currentValuation}
                     onChangeText={setCurrentValuation}
+                    onFocus={() => setTimeout(() => investScrollRef.current?.scrollToEnd({ animated: true }), 180)}
                   />
                 </View>
 
@@ -648,6 +694,7 @@ export default function AddScreen() {
                     placeholderTextColor={colors.textMuted}
                     value={assetType === 'FD' || assetType === 'BOND' ? interestOrRate : unitLabel}
                     onChangeText={assetType === 'FD' || assetType === 'BOND' ? setInterestOrRate : setUnitLabel}
+                    onFocus={() => setTimeout(() => investScrollRef.current?.scrollToEnd({ animated: true }), 180)}
                   />
                 </View>
               </View>
@@ -655,30 +702,48 @@ export default function AddScreen() {
               <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>INVESTMENT DATE</Text>
-                  <TextInput
+                  <TouchableOpacity
                     style={[
-                      styles.savedInput,
-                      { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
+                      styles.datePickerTrigger,
+                      { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
                     ]}
-                    placeholder="YYYY-MM-DD"
-                    placeholderTextColor={colors.textMuted}
-                    value={investedDate}
-                    onChangeText={setInvestedDate}
-                  />
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setCalendarTarget('invested');
+                    }}
+                    activeOpacity={0.75}
+                  >
+                    <Ionicons name="calendar-outline" size={15} color={colors.accent} />
+                    <Text style={[styles.datePickerTriggerText, { color: colors.text }]} numberOfLines={1}>
+                      {formatReadableDate(investedDate)}
+                    </Text>
+                  </TouchableOpacity>
                 </View>
 
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>MATURITY (OPTIONAL)</Text>
-                  <TextInput
+                  <TouchableOpacity
                     style={[
-                      styles.savedInput,
-                      { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
+                      styles.datePickerTrigger,
+                      { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
                     ]}
-                    placeholder="YYYY-MM-DD"
-                    placeholderTextColor={colors.textMuted}
-                    value={maturityDate}
-                    onChangeText={setMaturityDate}
-                  />
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      setCalendarTarget('maturity');
+                    }}
+                    activeOpacity={0.75}
+                  >
+                    <Ionicons name="calendar-outline" size={15} color={colors.accent} />
+                    <Text
+                      style={[
+                        styles.datePickerTriggerText,
+                        { color: maturityDate ? colors.text : colors.textMuted },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {formatReadableDate(maturityDate, 'Optional')}
+                    </Text>
+                  </TouchableOpacity>
                 </View>
               </View>
 
@@ -692,9 +757,9 @@ export default function AddScreen() {
                 placeholderTextColor={colors.textMuted}
                 value={investmentNotes}
                 onChangeText={setInvestmentNotes}
+                onFocus={() => setTimeout(() => investScrollRef.current?.scrollToEnd({ animated: true }), 180)}
               />
             </View>
-            <View style={{ height: 100 }} />
           </ScrollView>
 
           <View style={[styles.stickySavingsBar, { backgroundColor: colors.background, borderTopColor: colors.cardBorder }]}>
@@ -718,6 +783,32 @@ export default function AddScreen() {
           </View>
         </View>
       )}
+
+      {/* Calendar Date Selector Modal */}
+      <CalendarDatePickerModal
+        visible={calendarTarget !== null}
+        value={
+          calendarTarget === 'saved'
+            ? savedDate
+            : calendarTarget === 'invested'
+              ? investedDate
+              : maturityDate
+        }
+        title={
+          calendarTarget === 'saved'
+            ? 'Select Saved Date'
+            : calendarTarget === 'invested'
+              ? 'Select Investment Date'
+              : 'Select Maturity Date'
+        }
+        allowClear={calendarTarget === 'maturity'}
+        onSelect={(iso) => {
+          if (calendarTarget === 'saved') setSavedDate(iso);
+          else if (calendarTarget === 'invested') setInvestedDate(iso);
+          else if (calendarTarget === 'maturity') setMaturityDate(iso);
+        }}
+        onClose={() => setCalendarTarget(null)}
+      />
 
       {/* Celebration Toast Modal */}
       <CelebrationToast
@@ -768,6 +859,7 @@ const styles = StyleSheet.create({
   },
   savedContent: {
     padding: 14,
+    paddingBottom: 24,
     gap: 12,
   },
   savedAmountCard: {
@@ -853,11 +945,22 @@ const styles = StyleSheet.create({
     paddingVertical: 9,
     fontSize: 13,
   },
+  datePickerTrigger: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+  },
+  datePickerTriggerText: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
   stickySavingsBar: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
     borderTopWidth: 1,
     paddingHorizontal: 14,
     paddingVertical: 12,

@@ -14,6 +14,7 @@
     },
     "android": {
       "package": "com.manohar.finledger",
+      "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
         "backgroundColor": "#F5EFE6"

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import {
   View,
   Text,
@@ -9,7 +9,11 @@ import {
   ScrollView,
   ActivityIndicator,
   Alert,
+  KeyboardAvoidingView as RNKeyboardAvoidingView,
+  Platform,
 } from 'react-native';
+
+const KeyboardAvoidingView = RNKeyboardAvoidingView as any;
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Category, BudgetSummary } from '@expense-tracker/shared';
@@ -114,7 +118,10 @@ export const BudgetPlannerSheet: React.FC<BudgetPlannerSheetProps> = ({
 
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
-      <View style={styles.backdrop}>
+      <KeyboardAvoidingView
+        style={styles.backdrop}
+        behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+      >
         <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           {/* Header */}
           <View style={[styles.header, { borderBottomColor: colors.divider }]}>
@@ -132,7 +139,13 @@ export const BudgetPlannerSheet: React.FC<BudgetPlannerSheetProps> = ({
               <ActivityIndicator size="large" color={colors.primary} />
             </View>
           ) : (
-            <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
+            <ScrollView
+              style={styles.body}
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              keyboardDismissMode="on-drag"
+              automaticallyAdjustKeyboardInsets
+            >
               {/* Overall Monthly Budget */}
               <View style={[styles.card, { backgroundColor: colors.cardElevated, borderColor: colors.border }]}>
                 <Text style={[styles.cardLabel, { color: colors.textSecondary }]}>Overall Monthly Target (₹)</Text>
@@ -246,7 +259,7 @@ export const BudgetPlannerSheet: React.FC<BudgetPlannerSheetProps> = ({
             </TouchableOpacity>
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
 };

@@ -10,14 +10,23 @@ import {
   Modal,
   Alert,
   ActivityIndicator,
+  KeyboardAvoidingView as RNKeyboardAvoidingView,
+  Keyboard,
+  ScrollView,
   Platform,
 } from 'react-native';
+
+const KeyboardAvoidingView = RNKeyboardAvoidingView as any;
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { SignInPromptCard } from '../../components/SignInPromptCard';
+import {
+  CalendarDatePickerModal,
+  formatReadableDate,
+} from '../../components/CalendarDatePickerModal';
 import { investmentService } from '../../services/investmentService';
 import { Investment, InvestmentSummary } from '@expense-tracker/shared';
 
@@ -65,6 +74,7 @@ export default function PortfolioScreen() {
   const [selectedDateFilter, setSelectedDateFilter] = useState<'ALL' | '30D' | '1Y' | 'CUSTOM'>('ALL');
   const [customStartDate, setCustomStartDate] = useState('');
   const [customEndDate, setCustomEndDate] = useState('');
+  const [datePickerField, setDatePickerField] = useState<'start' | 'end' | null>(null);
   const [search, setSearch] = useState('');
 
   // Selected for Details / Edit Modal
@@ -372,24 +382,48 @@ export default function PortfolioScreen() {
         </View>
       </View>
 
-      {/* Custom Date Inputs if CUSTOM selected */}
+      {/* Custom Date Range Calendar Selectors if CUSTOM selected */}
       {selectedDateFilter === 'CUSTOM' ? (
         <View style={[styles.customDateRow, { backgroundColor: colors.cardElevated, borderColor: colors.borderLight }]}>
-          <TextInput
-            style={[styles.customDateInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
-            placeholder="YYYY-MM-DD"
-            placeholderTextColor={colors.textMuted}
-            value={customStartDate}
-            onChangeText={setCustomStartDate}
-          />
-          <Text style={{ color: colors.textMuted }}>to</Text>
-          <TextInput
-            style={[styles.customDateInput, { color: colors.text, borderColor: colors.border, backgroundColor: colors.card }]}
-            placeholder="YYYY-MM-DD"
-            placeholderTextColor={colors.textMuted}
-            value={customEndDate}
-            onChangeText={setCustomEndDate}
-          />
+          <TouchableOpacity
+            style={[styles.customDateBtn, { borderColor: colors.border, backgroundColor: colors.card }]}
+            onPress={() => {
+              Keyboard.dismiss();
+              setDatePickerField('start');
+            }}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="calendar-outline" size={14} color={colors.accent} />
+            <Text
+              style={[
+                styles.customDateBtnText,
+                { color: customStartDate ? colors.text : colors.textMuted },
+              ]}
+              numberOfLines={1}
+            >
+              {formatReadableDate(customStartDate, 'Start Date')}
+            </Text>
+          </TouchableOpacity>
+          <Text style={{ color: colors.textMuted, fontSize: 12 }}>to</Text>
+          <TouchableOpacity
+            style={[styles.customDateBtn, { borderColor: colors.border, backgroundColor: colors.card }]}
+            onPress={() => {
+              Keyboard.dismiss();
+              setDatePickerField('end');
+            }}
+            activeOpacity={0.75}
+          >
+            <Ionicons name="calendar-outline" size={14} color={colors.accent} />
+            <Text
+              style={[
+                styles.customDateBtnText,
+                { color: customEndDate ? colors.text : colors.textMuted },
+              ]}
+              numberOfLines={1}
+            >
+              {formatReadableDate(customEndDate, 'End Date')}
+            </Text>
+          </TouchableOpacity>
         </View>
       ) : null}
 
@@ -500,9 +534,25 @@ export default function PortfolioScreen() {
         }}
       />
 
+      {/* Calendar Selector for Custom Date Filter */}
+      <CalendarDatePickerModal
+        visible={datePickerField !== null}
+        value={datePickerField === 'start' ? customStartDate : customEndDate}
+        title={datePickerField === 'start' ? 'Select Start Date' : 'Select End Date'}
+        allowClear
+        onSelect={(iso) => {
+          if (datePickerField === 'start') setCustomStartDate(iso);
+          else if (datePickerField === 'end') setCustomEndDate(iso);
+        }}
+        onClose={() => setDatePickerField(null)}
+      />
+
       {/* Valuation Update & Detail Modal */}
-      <Modal visible={modalVisible} transparent animationType="fade">
-        <View style={styles.modalOverlay}>
+      <Modal visible={modalVisible} transparent animationType="fade" onRequestClose={() => setModalVisible(false)}>
+        <KeyboardAvoidingView
+          style={styles.modalOverlay}
+          behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
+        >
           <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
             <View style={styles.modalHeader}>
               <View>
@@ -520,67 +570,73 @@ export default function PortfolioScreen() {
 
             <View style={[styles.modalDivider, { backgroundColor: colors.divider }]} />
 
-            <View style={styles.modalContent}>
-              <View style={styles.modalInfoRow}>
-                <Text style={[styles.modalFieldLabel, { color: colors.textSecondary }]}>
-                  Invested Date
-                </Text>
-                <Text style={[styles.modalFieldValue, { color: colors.text }]}>
-                  {selectedInv?.investedDate ? String(selectedInv.investedDate).slice(0, 10) : ''}
-                </Text>
-              </View>
-
-              <View style={styles.modalInfoRow}>
-                <Text style={[styles.modalFieldLabel, { color: colors.textSecondary }]}>
-                  Principal Amount
-                </Text>
-                <Text style={[styles.modalFieldValue, { color: colors.text }]}>
-                  ₹{Math.round(selectedInv?.investedAmount || 0).toLocaleString('en-IN')}
-                </Text>
-              </View>
-
-              {selectedInv?.interestOrRate ? (
+            <ScrollView
+              showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
+              style={{ maxHeight: 340 }}
+            >
+              <View style={styles.modalContent}>
                 <View style={styles.modalInfoRow}>
                   <Text style={[styles.modalFieldLabel, { color: colors.textSecondary }]}>
-                    Interest / Rate
+                    Invested Date
                   </Text>
                   <Text style={[styles.modalFieldValue, { color: colors.text }]}>
-                    {selectedInv.interestOrRate}% p.a.
+                    {selectedInv?.investedDate ? formatReadableDate(String(selectedInv.investedDate).slice(0, 10)) : ''}
                   </Text>
                 </View>
-              ) : null}
 
-              {selectedInv?.maturityDate ? (
                 <View style={styles.modalInfoRow}>
                   <Text style={[styles.modalFieldLabel, { color: colors.textSecondary }]}>
-                    Maturity Date
+                    Principal Amount
                   </Text>
                   <Text style={[styles.modalFieldValue, { color: colors.text }]}>
-                    {String(selectedInv.maturityDate).slice(0, 10)}
+                    ₹{Math.round(selectedInv?.investedAmount || 0).toLocaleString('en-IN')}
                   </Text>
                 </View>
-              ) : null}
 
-              {/* Editable Current Valuation */}
-              <View style={styles.editValuationBox}>
-                <Text style={[styles.editValuationLabel, { color: colors.textSecondary }]}>
-                  UPDATE CURRENT VALUATION (₹)
-                </Text>
-                <TextInput
-                  style={[
-                    styles.valuationInput,
-                    {
-                      color: colors.text,
-                      backgroundColor: colors.inputBackground,
-                      borderColor: colors.inputBorder,
-                    },
-                  ]}
-                  value={newCurrentValue}
-                  onChangeText={setNewCurrentValue}
-                  keyboardType="numeric"
-                />
+                {selectedInv?.interestOrRate ? (
+                  <View style={styles.modalInfoRow}>
+                    <Text style={[styles.modalFieldLabel, { color: colors.textSecondary }]}>
+                      Interest / Rate
+                    </Text>
+                    <Text style={[styles.modalFieldValue, { color: colors.text }]}>
+                      {selectedInv.interestOrRate}% p.a.
+                    </Text>
+                  </View>
+                ) : null}
+
+                {selectedInv?.maturityDate ? (
+                  <View style={styles.modalInfoRow}>
+                    <Text style={[styles.modalFieldLabel, { color: colors.textSecondary }]}>
+                      Maturity Date
+                    </Text>
+                    <Text style={[styles.modalFieldValue, { color: colors.text }]}>
+                      {formatReadableDate(String(selectedInv.maturityDate).slice(0, 10))}
+                    </Text>
+                  </View>
+                ) : null}
+
+                {/* Editable Current Valuation */}
+                <View style={styles.editValuationBox}>
+                  <Text style={[styles.editValuationLabel, { color: colors.textSecondary }]}>
+                    UPDATE CURRENT VALUATION (₹)
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.valuationInput,
+                      {
+                        color: colors.text,
+                        backgroundColor: colors.inputBackground,
+                        borderColor: colors.inputBorder,
+                      },
+                    ]}
+                    value={newCurrentValue}
+                    onChangeText={setNewCurrentValue}
+                    keyboardType="numeric"
+                  />
+                </View>
               </View>
-            </View>
+            </ScrollView>
 
             <View style={styles.modalActionRow}>
               <TouchableOpacity
@@ -603,7 +659,7 @@ export default function PortfolioScreen() {
               </TouchableOpacity>
             </View>
           </View>
-        </View>
+        </KeyboardAvoidingView>
       </Modal>
     </View>
   );
@@ -765,14 +821,21 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     borderWidth: 1,
   },
-  customDateInput: {
-    paddingHorizontal: 8,
-    paddingVertical: 4,
-    borderRadius: 6,
+  customDateBtn: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 8,
     borderWidth: 1,
+  },
+  customDateBtnText: {
     fontSize: 12,
-    width: 110,
-    textAlign: 'center',
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
   },
   listContent: {
     paddingHorizontal: 14,

@@ -51,11 +51,13 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
     } catch { }
     if (onSelectCategory) onSelectCategory(cat.id);
 
-    // Auto-select first or "General" sub-category, or clear stale selection if none exist
+    // Auto-select first or "General" sub-category if current selection doesn't belong
     const subs = cat.subCategories || [];
     const general = subs.find((s) => s.name.toLowerCase() === 'general');
     const targetSubId = general ? general.id : subs.length > 0 ? subs[0].id : null;
-    onSelectSubCategory?.(targetSubId || '');
+    if (targetSubId && onSelectSubCategory) {
+      onSelectSubCategory(targetSubId);
+    }
     if (onSelect) {
       onSelect(cat.id, targetSubId);
     }
@@ -85,7 +87,7 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
       if (onCategoryAdded) {
         onCategoryAdded();
       }
-      onSelectSubCategory?.(created.id);
+      onSelectSubCategory(created.id);
     } catch (e) {
       console.error('Failed to create subcategory', e);
     } finally {
@@ -114,14 +116,14 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
                 styles.categoryCard,
                 isSelected
                   ? {
-                    borderColor: catColor,
-                    backgroundColor: colors.primaryLight,
-                    borderWidth: 1.5,
-                  }
+                      borderColor: catColor,
+                      backgroundColor: colors.primaryLight,
+                      borderWidth: 1.5,
+                    }
                   : {
-                    borderColor: colors.cardBorder,
-                    backgroundColor: colors.card,
-                  },
+                      borderColor: colors.cardBorder,
+                      backgroundColor: colors.card,
+                    },
               ]}
               onPress={() => handleSelectHighLevel(cat)}
               activeOpacity={0.7}
@@ -155,7 +157,7 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
 
       {/* Low-Level Sub-Categories */}
       {Boolean(activeCategory) ? (
-        <View style={styles.subCategoryWrapper}>
+        <View style={[styles.subCategoryWrapper, { borderTopColor: colors.divider }]}>
           <View style={styles.subHeaderRow}>
             <Text style={[styles.subSectionLabel, { color: colors.textSecondary }]}>
               Sub-Category in {activeCategory?.name}
@@ -220,13 +222,13 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
                     styles.subChip,
                     isSelected
                       ? {
-                        backgroundColor: effectiveAccent,
-                        borderColor: effectiveAccent,
-                      }
+                          backgroundColor: effectiveAccent,
+                          borderColor: effectiveAccent,
+                        }
                       : {
-                        backgroundColor: colors.cardElevated,
-                        borderColor: colors.border,
-                      },
+                          backgroundColor: colors.cardElevated,
+                          borderColor: colors.border,
+                        },
                   ]}
                   onPress={() => handleSelectLowLevel(sub)}
                   activeOpacity={0.7}
