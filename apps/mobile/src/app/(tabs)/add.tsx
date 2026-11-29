@@ -24,7 +24,9 @@ import { categoryService } from '../../services/categoryService';
 import { investmentService } from '../../services/investmentService';
 import { HierarchicalCategoryPicker } from '../../components/HierarchicalCategoryPicker';
 import { CelebrationToast } from '../../components/CelebrationToast';
+import { SignInPromptCard } from '../../components/SignInPromptCard';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
 
 const TEMPTATION_PRESETS = [
   { label: 'Cooked at Home', icon: 'restaurant-outline' },
@@ -40,6 +42,7 @@ const PLATFORM_PRESETS = ['Zerodha', 'Groww', 'HDFC Bank', 'SBI', 'MMTC-PAMP', '
 export default function AddScreen() {
   const router = useRouter();
   const { colors, isDark } = useTheme();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const [mode, setMode] = useState<'expense' | 'saved' | 'investment'>('expense');
 
   // Categories for Savings
@@ -73,25 +76,42 @@ export default function AddScreen() {
   const [celebrationTitle, setCelebrationTitle] = useState('');
   const [monthlySavedTotal, setMonthlySavedTotal] = useState(0);
 
-  const loadCategories = () => {
+  const loadCategories = React.useCallback(() => {
+    if (!isAuthenticated || !user?.id) {
+      setCategories([]);
+      setSavedCategoryId('');
+      setSavedSubCategoryId(null);
+      return;
+    }
     categoryService
       .getAll()
       .then((cats) => {
         setCategories(cats);
-        if (cats.length > 0 && !savedCategoryId) {
-          setSavedCategoryId(cats[0].id);
+        if (cats.length > 0) {
+          setSavedCategoryId((prev) => prev || cats[0].id);
           const subs = cats[0].subCategories || [];
           const gen = subs.find((s) => s.name.toLowerCase() === 'general');
-          if (gen) setSavedSubCategoryId(gen.id);
-          else if (subs.length > 0) setSavedSubCategoryId(subs[0].id);
+          if (gen) setSavedSubCategoryId((prev) => prev || gen.id);
+          else if (subs.length > 0) setSavedSubCategoryId((prev) => prev || subs[0].id);
         }
       })
       .catch(() => {});
-  };
+  }, [isAuthenticated, user?.id]);
 
   useEffect(() => {
     loadCategories();
-  }, []);
+  }, [loadCategories]);
+
+  const promptSignIn = () => {
+    Alert.alert(
+      'Sign In Required',
+      'Sign in from the Settings tab to save personal expenses, wins, or investments.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Go to Settings', onPress: () => router.push('/(tabs)/settings') },
+      ],
+    );
+  };
 
   const handleModeSwitch = (newMode: 'expense' | 'saved' | 'investment') => {
     try {
@@ -101,6 +121,10 @@ export default function AddScreen() {
   };
 
   const handleCreateExpense = async (values: any) => {
+    if (!isAuthenticated) {
+      promptSignIn();
+      return;
+    }
     await expenseService.create(values);
     try {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
@@ -110,6 +134,10 @@ export default function AddScreen() {
   };
 
   const handleSaveMindfulWin = async () => {
+    if (!isAuthenticated) {
+      promptSignIn();
+      return;
+    }
     const amt = parseFloat(savedAmount);
     if (isNaN(amt) || amt <= 0) {
       Alert.alert('Required', 'Please enter how much money you resisted spending.');
@@ -149,6 +177,10 @@ export default function AddScreen() {
   };
 
   const handleSaveInvestment = async () => {
+    if (!isAuthenticated) {
+      promptSignIn();
+      return;
+    }
     const amt = parseFloat(investedAmount);
     if (isNaN(amt) || amt <= 0) {
       Alert.alert('Required', 'Please enter a valid principal investment amount.');
@@ -207,6 +239,15 @@ export default function AddScreen() {
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
     >
       {/* Classical 3-Way Mode Switcher */}
+      {!authLoading && !isAuthenticated ? (
+        <View style={{ paddingHorizontal: 14, paddingTop: 10 }}>
+          <SignInPromptCard
+            title="Sign in to save entries"
+            subtitle="Sign in from Settings before logging expenses, mindful savings, or investments."
+          />
+        </View>
+      ) : null}
+
       <View style={[styles.segmentContainer, { backgroundColor: colors.background }]}>
         <View style={[styles.segmentTrack, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <TouchableOpacity

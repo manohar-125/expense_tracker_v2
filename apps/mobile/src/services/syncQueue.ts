@@ -1,13 +1,17 @@
 import { Platform, AppState, AppStateStatus } from 'react-native';
 import { File, Paths } from 'expo-file-system';
+import { appStorage } from './storage';
 
 export const SYNC_INTERVAL_MS = 3 * 60 * 60 * 1000; // 3 hours
 const WEB_STORAGE_KEY = 'finledger_sync_queue_v1';
 const WEB_LAST_SYNC_KEY = 'finledger_last_sync_at_v1';
 const QUEUE_FILENAME = 'finledger-sync-queue.json';
+const AUTH_TOKEN_KEY = '@auth_token';
+const AUTH_USER_KEY = '@auth_user';
 
 export interface QueuedMutation {
   id: string;
+  userId?: string;
   endpoint: string;
   method: string;
   body?: string;
@@ -96,10 +100,32 @@ export function subscribeSyncState(listener: SyncListener): () => void {
   };
 }
 
+async function getCurrentAuthContext(): Promise<{ token: string | null; userId: string | null }> {
+  const [token, userJson] = await Promise.all([
+    appStorage.getItem(AUTH_TOKEN_KEY),
+    appStorage.getItem(AUTH_USER_KEY),
+  ]);
+  let userId: string | null = null;
+  if (userJson) {
+    try {
+      userId = JSON.parse(userJson)?.id || null;
+    } catch {
+      userId = null;
+    }
+  }
+  return { token, userId };
+}
+
+export async function clearSyncQueue(): Promise<void> {
+  await writeQueue([]);
+}
+
 export async function enqueueMutation(item: Omit<QueuedMutation, 'id' | 'createdAt'>): Promise<QueuedMutation> {
   const queue = await readQueue();
+  const { userId } = await getCurrentAuthContext();
   const entry: QueuedMutation = {
     ...item,
+    userId: item.userId || userId || undefined,
     id: `pending_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     createdAt: new Date().toISOString(),
   };
@@ -120,6 +146,11 @@ export async function flushSyncQueue(
     return { synced: 0, remaining: 0 };
   }
 
+  const { token, userId } = await getCurrentAuthContext();
+  if (!token || !userId) {
+    return { synced: 0, remaining: queue.length };
+  }
+
   isFlushing = true;
   notifyListeners();
 
@@ -130,6 +161,12 @@ export async function flushSyncQueue(
   try {
     for (let i = 0; i < queue.length; i++) {
       const item = queue[i];
+      if (item.userId && item.userId !== userId) {
+        // Keep mutations belonging to other accounts untouched
+        remaining.push(item);
+        continue;
+      }
+
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 45000);
       try {
@@ -140,9 +177,15 @@ export async function flushSyncQueue(
           headers: {
             'Content-Type': 'application/json',
             ...item.headers,
+            Authorization: `Bearer ${token}`,
           },
         });
         clearTimeout(timer);
+
+        if (res.status === 401) {
+          remaining.push(...queue.slice(i));
+          break;
+        }
 
         // Drop item on success or non-retryable 4xx validation error
         if (res.ok || (res.status >= 400 && res.status < 500)) {

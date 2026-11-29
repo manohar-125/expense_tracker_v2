@@ -1,35 +1,25 @@
-import { Controller, Post, Body, Get, Headers, UnauthorizedException } from '@nestjs/common';
+import { Controller, Post, Body, Get } from '@nestjs/common';
 import { AuthService } from './auth.service';
-import { JwtService } from '@nestjs/jwt';
+import { Public, CurrentUser, AuthUserPayload } from './jwt-auth.guard';
 
 @Controller('auth')
 export class AuthController {
-  constructor(
-    private authService: AuthService,
-    private jwtService: JwtService,
-  ) {}
+  constructor(private authService: AuthService) {}
 
+  @Public()
   @Post('register')
   async register(@Body() body: { email: string; password: string }) {
     return this.authService.register(body.email, body.password);
   }
 
+  @Public()
   @Post('login')
   async login(@Body() body: { email: string; password: string }) {
     return this.authService.login(body.email, body.password);
   }
 
   @Get('me')
-  async me(@Headers('authorization') authHeader?: string) {
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
-      throw new UnauthorizedException('Missing token');
-    }
-    const token = authHeader.split(' ')[1];
-    try {
-      const payload = this.jwtService.verify(token);
-      return this.authService.getMe(payload.sub);
-    } catch {
-      throw new UnauthorizedException('Invalid or expired token');
-    }
+  async me(@CurrentUser() user: AuthUserPayload) {
+    return this.authService.getMe(user.userId);
   }
 }

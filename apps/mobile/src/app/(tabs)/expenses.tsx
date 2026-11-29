@@ -18,8 +18,10 @@ import { savingsService } from '../../services/savingsService';
 import { categoryService } from '../../services/categoryService';
 import { MonthScroller } from '../../components/MonthScroller';
 import { CategoryIcon } from '../../components/CategoryIcon';
+import { SignInPromptCard } from '../../components/SignInPromptCard';
 import { theme } from '../../theme/colors';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
 import { clearApiCache } from '../../services/api';
 import { Category, SavedEntry } from '@expense-tracker/shared';
 
@@ -29,6 +31,7 @@ const RefreshControl = RNRefreshControl as any;
 export default function ExpensesScreen() {
   const router = useRouter();
   const { colors, isDark } = useTheme();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const currentMonthKey = new Date().toISOString().slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState(currentMonthKey);
 
@@ -55,18 +58,30 @@ export default function ExpensesScreen() {
   const [categories, setCategories] = useState<Category[]>([]);
   const [refreshing, setRefreshing] = useState(false);
 
-  const loadCategories = () => {
+  const loadCategories = useCallback(() => {
+    if (!isAuthenticated || !user?.id) {
+      setCategories([]);
+      setSelectedCategoryId('all');
+      setSelectedSubCategoryId('all');
+      return;
+    }
     categoryService
       .getAll()
       .then((cats) => setCategories(cats))
       .catch(() => { });
-  };
+  }, [isAuthenticated, user?.id]);
 
   useEffect(() => {
     loadCategories();
-  }, []);
+  }, [loadCategories]);
 
   const loadData = useCallback(async () => {
+    if (authLoading) return;
+    if (!isAuthenticated || !user?.id) {
+      setExpenses([]);
+      setSavings([]);
+      return;
+    }
     try {
       const [expData, savData] = await Promise.all([
         expenseService.getAll({
@@ -82,7 +97,7 @@ export default function ExpensesScreen() {
     } catch (e) {
       console.log('Error loading ledger:', e);
     }
-  }, [selectedMonth, selectedCategoryId, selectedSubCategoryId, debouncedSearch]);
+  }, [selectedMonth, selectedCategoryId, selectedSubCategoryId, debouncedSearch, authLoading, isAuthenticated, user?.id]);
 
   useFocusEffect(
     useCallback(() => {
@@ -251,19 +266,24 @@ export default function ExpensesScreen() {
       </View>
 
       {/* Level 1: High-Level Category Filter Pills */}
-      <View style={styles.categoryFilterContainer}>
+      <View style={[styles.categoryFilterContainer, { backgroundColor: colors.background, borderBottomColor: colors.cardBorder }]}>
         <ScrollView
           horizontal
           showsHorizontalScrollIndicator={false}
           contentContainerStyle={styles.filterScroll}
         >
           <TouchableOpacity
-            style={[styles.filterPill, selectedCategoryId === 'all' && styles.filterPillActive]}
+            style={[
+              styles.filterPill,
+              { backgroundColor: colors.cardElevated, borderColor: colors.border },
+              selectedCategoryId === 'all' && { backgroundColor: colors.primary, borderColor: colors.primary },
+            ]}
             onPress={() => handleSelectCategory('all')}
           >
             <Text
               style={[
                 styles.filterPillText,
+                { color: colors.textSecondary },
                 selectedCategoryId === 'all' && styles.filterPillTextActive,
               ]}
             >
@@ -278,13 +298,15 @@ export default function ExpensesScreen() {
                 key={c.id}
                 style={[
                   styles.filterPill,
-                  isSelected && { backgroundColor: c.color || theme.colors.primary, borderColor: c.color || theme.colors.primary },
+                  { backgroundColor: colors.cardElevated, borderColor: colors.border },
+                  isSelected && { backgroundColor: colors.primary, borderColor: colors.primary },
                 ]}
                 onPress={() => handleSelectCategory(isSelected ? 'all' : c.id)}
               >
                 <Text
                   style={[
                     styles.filterPillText,
+                    { color: colors.textSecondary },
                     isSelected && styles.filterPillTextActive,
                   ]}
                 >
@@ -298,8 +320,8 @@ export default function ExpensesScreen() {
 
       {/* Level 2: Low-Level Sub-Category Drill-Down Pills */}
       {Boolean(selectedCategoryId !== 'all' && subCategories.length > 0) ? (
-        <View style={styles.subCategoryFilterContainer}>
-          <Text style={styles.subFilterPrefix}>SUB:</Text>
+        <View style={[styles.subCategoryFilterContainer, { backgroundColor: colors.background, borderBottomColor: colors.cardBorder }]}>
+          <Text style={[styles.subFilterPrefix, { color: colors.textMuted }]}>SUB:</Text>
           <ScrollView
             horizontal
             showsHorizontalScrollIndicator={false}
@@ -308,13 +330,15 @@ export default function ExpensesScreen() {
             <TouchableOpacity
               style={[
                 styles.subFilterPill,
-                selectedSubCategoryId === 'all' && styles.subFilterPillActive,
+                { backgroundColor: colors.cardElevated, borderColor: colors.border },
+                selectedSubCategoryId === 'all' && { backgroundColor: colors.primary, borderColor: colors.primary },
               ]}
               onPress={() => handleSelectSubCategory('all')}
             >
               <Text
                 style={[
                   styles.subFilterPillText,
+                  { color: colors.textSecondary },
                   selectedSubCategoryId === 'all' && styles.subFilterPillTextActive,
                 ]}
               >
@@ -329,13 +353,15 @@ export default function ExpensesScreen() {
                   key={sub.id}
                   style={[
                     styles.subFilterPill,
-                    isSelected && styles.subFilterPillActive,
+                    { backgroundColor: colors.cardElevated, borderColor: colors.border },
+                    isSelected && { backgroundColor: colors.primary, borderColor: colors.primary },
                   ]}
                   onPress={() => handleSelectSubCategory(isSelected ? 'all' : sub.id)}
                 >
                   <Text
                     style={[
                       styles.subFilterPillText,
+                      { color: colors.textSecondary },
                       isSelected && styles.subFilterPillTextActive,
                     ]}
                   >
@@ -368,7 +394,16 @@ export default function ExpensesScreen() {
       </View>
 
       {/* Main Ledger List */}
-      {activeTab === 'expenses' ? (
+      {!authLoading && !isAuthenticated ? (
+        <View style={{ padding: 14 }}>
+          <SignInPromptCard
+            title="Ledger Locked"
+            subtitle="Sign in from Settings to view your private expenses and mindful savings."
+          />
+        </View>
+      ) : null}
+
+      {activeTab === 'expenses' && (authLoading || isAuthenticated) ? (
         <FlatList
           data={expenses}
           keyExtractor={(item: ExpenseItem) => item.id}
@@ -438,7 +473,7 @@ export default function ExpensesScreen() {
         />
       ) : null}
 
-      {activeTab === 'saved' ? (
+      {activeTab === 'saved' && (authLoading || isAuthenticated) ? (
         <FlatList
           data={savings}
           keyExtractor={(item: SavedEntry) => item.id}
@@ -450,10 +485,10 @@ export default function ExpensesScreen() {
           removeClippedSubviews={Platform.OS === 'android'}
           ListEmptyComponent={
             <View style={styles.emptyContainer}>
-              <Ionicons name="sparkles-outline" size={38} color="#F59E0B" />
-              <Text style={styles.emptyText}>No mindful saves logged this month.</Text>
+              <Ionicons name="sparkles-outline" size={38} color={colors.accent} />
+              <Text style={[styles.emptyText, { color: colors.textSecondary }]}>No mindful saves logged this month.</Text>
               <TouchableOpacity
-                style={styles.addSaveBtn}
+                style={[styles.addSaveBtn, { backgroundColor: colors.savingsPrimary }]}
                 onPress={() => router.push('/(tabs)/add')}
               >
                 <Text style={styles.addSaveBtnText}>+ Claim Mindful Win ✨</Text>
@@ -497,7 +532,7 @@ export default function ExpensesScreen() {
         />
       ) : null}
 
-      {activeTab === 'all' ? (
+      {activeTab === 'all' && (authLoading || isAuthenticated) ? (
         <FlatList
           data={combinedList}
           keyExtractor={(item: any) => `${item.itemType}-${item.id}`}
@@ -760,7 +795,7 @@ const styles = StyleSheet.create({
     borderColor: theme.colors.cardBorder,
   },
   cardSaved: {
-    borderColor: 'rgba(16, 185, 129, 0.25)',
+    borderColor: theme.colors.cardBorder,
   },
   cardDetails: {
     flex: 1,
@@ -794,7 +829,7 @@ const styles = StyleSheet.create({
     color: theme.colors.textSecondary,
   },
   billBadge: {
-    backgroundColor: 'rgba(99, 102, 241, 0.15)',
+    backgroundColor: theme.colors.cardElevated,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
@@ -805,7 +840,7 @@ const styles = StyleSheet.create({
     color: theme.colors.primary,
   },
   savedPillBadge: {
-    backgroundColor: 'rgba(16, 185, 129, 0.15)',
+    backgroundColor: theme.colors.savingsLight,
     paddingHorizontal: 6,
     paddingVertical: 2,
     borderRadius: 4,
@@ -819,7 +854,7 @@ const styles = StyleSheet.create({
     width: 38,
     height: 38,
     borderRadius: theme.radius.sm,
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    backgroundColor: theme.colors.savingsGoldLight,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,

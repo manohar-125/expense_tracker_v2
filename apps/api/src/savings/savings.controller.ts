@@ -1,27 +1,35 @@
 import { Controller, Get, Post, Put, Patch, Delete, Body, Param, Query } from '@nestjs/common';
 import { SavingsService } from './savings.service';
+import { CurrentUser, AuthUserPayload } from '../auth/jwt-auth.guard';
 
 @Controller('savings')
 export class SavingsController {
   constructor(private savingsService: SavingsService) {}
 
   @Get()
-  async findAll(@Query('month') month?: string) {
-    return this.savingsService.findAll(month);
+  async findAll(
+    @CurrentUser() user: AuthUserPayload,
+    @Query('month') month?: string,
+  ) {
+    return this.savingsService.findAll(user.userId, month);
   }
 
   @Get('stats')
-  async getStats(@Query('month') month?: string) {
-    return this.savingsService.getStats(month);
+  async getStats(
+    @CurrentUser() user: AuthUserPayload,
+    @Query('month') month?: string,
+  ) {
+    return this.savingsService.getStats(user.userId, month);
   }
 
   @Get(':id')
-  async findOne(@Param('id') id: string) {
-    return this.savingsService.findOne(id);
+  async findOne(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
+    return this.savingsService.findOne(user.userId, id);
   }
 
   @Post()
   async create(
+    @CurrentUser() user: AuthUserPayload,
     @Body()
     body: {
       amount: number;
@@ -33,11 +41,12 @@ export class SavingsController {
       notes?: string;
     },
   ) {
-    return this.savingsService.create(body);
+    return this.savingsService.create(user.userId, body);
   }
 
   @Patch(':id')
   async update(
+    @CurrentUser() user: AuthUserPayload,
     @Param('id') id: string,
     @Body()
     body: {
@@ -50,11 +59,12 @@ export class SavingsController {
       notes?: string;
     },
   ) {
-    return this.savingsService.update(id, body);
+    return this.savingsService.update(user.userId, id, body);
   }
 
   @Put(':id')
   async updatePut(
+    @CurrentUser() user: AuthUserPayload,
     @Param('id') id: string,
     @Body()
     body: {
@@ -67,11 +77,11 @@ export class SavingsController {
       notes?: string;
     },
   ) {
-    return this.savingsService.update(id, body);
+    return this.savingsService.update(user.userId, id, body);
   }
 
   @Delete(':id')
-  async remove(@Param('id') id: string) {
-    return this.savingsService.remove(id);
+  async remove(@CurrentUser() user: AuthUserPayload, @Param('id') id: string) {
+    return this.savingsService.remove(user.userId, id);
   }
 }

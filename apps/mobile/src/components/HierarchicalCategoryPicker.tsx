@@ -13,6 +13,7 @@ import * as Haptics from 'expo-haptics';
 import { Category, SubCategory } from '@expense-tracker/shared';
 import { categoryService } from '../services/categoryService';
 import { theme } from '../theme/colors';
+import { useTheme } from '../context/ThemeContext';
 
 interface HierarchicalCategoryPickerProps {
   categories: Category[];
@@ -33,8 +34,10 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
   onSelectSubCategory,
   onSelect,
   onCategoryAdded,
-  accentColor = theme.colors.primary,
+  accentColor,
 }) => {
+  const { colors } = useTheme();
+  const effectiveAccent = accentColor || colors.primary;
   const [creatingSub, setCreatingSub] = useState(false);
   const [newSubName, setNewSubName] = useState('');
   const [savingSub, setSavingSub] = useState(false);
@@ -95,7 +98,7 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
   return (
     <View style={styles.container}>
       {/* High-Level Categories */}
-      <Text style={styles.sectionLabel}>Category (High-Level)</Text>
+      <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>Category (High-Level)</Text>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -103,7 +106,7 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
       >
         {categories.map((cat) => {
           const isSelected = cat.id === selectedCategoryId;
-          const catColor = cat.color || '#6366f1';
+          const catColor = colors.accent;
           const catIcon = (cat.icon as any) || 'folder';
 
           return (
@@ -114,12 +117,12 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
                 isSelected
                   ? {
                     borderColor: catColor,
-                    backgroundColor: `${catColor}25`,
+                    backgroundColor: colors.primaryLight,
                     borderWidth: 1.5,
                   }
                   : {
-                    borderColor: theme.colors.cardBorder,
-                    backgroundColor: theme.colors.card,
+                    borderColor: colors.cardBorder,
+                    backgroundColor: colors.card,
                   },
               ]}
               onPress={() => handleSelectHighLevel(cat)}
@@ -128,7 +131,7 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
               <View
                 style={[
                   styles.iconBadge,
-                  { backgroundColor: isSelected ? catColor : `${catColor}20` },
+                  { backgroundColor: isSelected ? catColor : colors.cardElevated },
                 ]}
               >
                 <Ionicons
@@ -140,7 +143,8 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
               <Text
                 style={[
                   styles.categoryCardText,
-                  isSelected && { color: '#ffffff', fontWeight: '700' },
+                  { color: isSelected ? colors.text : colors.textSecondary },
+                  isSelected && { fontWeight: '700' },
                 ]}
                 numberOfLines={1}
               >
@@ -155,7 +159,7 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
       {Boolean(activeCategory) ? (
         <View style={styles.subCategoryWrapper}>
           <View style={styles.subHeaderRow}>
-            <Text style={styles.subSectionLabel}>
+            <Text style={[styles.subSectionLabel, { color: colors.textSecondary }]}>
               Sub-Category in {activeCategory?.name}
             </Text>
             <TouchableOpacity
@@ -165,9 +169,9 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
               <Ionicons
                 name={creatingSub ? 'close-circle' : 'add-circle-outline'}
                 size={16}
-                color={accentColor}
+                color={effectiveAccent}
               />
-              <Text style={[styles.addInlineBtnText, { color: accentColor }]}>
+              <Text style={[styles.addInlineBtnText, { color: effectiveAccent }]}>
                 {creatingSub ? 'Cancel' : '+ New Sub'}
               </Text>
             </TouchableOpacity>
@@ -176,15 +180,22 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
           {creatingSub ? (
             <View style={styles.inlineCreateBox}>
               <TextInput
-                style={styles.inlineInput}
+                style={[
+                  styles.inlineInput,
+                  {
+                    backgroundColor: colors.inputBackground,
+                    borderColor: colors.inputBorder,
+                    color: colors.text,
+                  },
+                ]}
                 placeholder="e.g. Swiggy, Fuel, Electricity..."
-                placeholderTextColor={theme.colors.textMuted}
+                placeholderTextColor={colors.textMuted}
                 value={newSubName}
                 onChangeText={setNewSubName}
                 autoFocus
               />
               <TouchableOpacity
-                style={[styles.inlineSaveBtn, { backgroundColor: accentColor }]}
+                style={[styles.inlineSaveBtn, { backgroundColor: effectiveAccent }]}
                 onPress={handleCreateSub}
                 disabled={savingSub}
               >
@@ -211,12 +222,12 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
                     styles.subChip,
                     isSelected
                       ? {
-                        backgroundColor: accentColor,
-                        borderColor: accentColor,
+                        backgroundColor: effectiveAccent,
+                        borderColor: effectiveAccent,
                       }
                       : {
-                        backgroundColor: theme.colors.cardElevated,
-                        borderColor: theme.colors.border,
+                        backgroundColor: colors.cardElevated,
+                        borderColor: colors.border,
                       },
                   ]}
                   onPress={() => handleSelectLowLevel(sub)}
@@ -225,7 +236,8 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
                   <Text
                     style={[
                       styles.subChipText,
-                      isSelected && { color: '#ffffff', fontWeight: '700' },
+                      { color: isSelected ? '#ffffff' : colors.textSecondary },
+                      isSelected && { fontWeight: '700' },
                     ]}
                   >
                     {sub.name}

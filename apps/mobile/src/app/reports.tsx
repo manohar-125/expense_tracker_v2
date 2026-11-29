@@ -13,13 +13,16 @@ import * as Sharing from 'expo-sharing';
 import * as Haptics from 'expo-haptics';
 import { File, Paths } from 'expo-file-system';
 import { MonthScroller } from '../components/MonthScroller';
+import { SignInPromptCard } from '../components/SignInPromptCard';
 import { useTheme } from '../context/ThemeContext';
+import { useAuth } from '../context/AuthContext';
 import { theme } from '../theme/colors';
 import { expenseService } from '../features/expenses/expenseService';
 import { ExpenseSummary, CategoryBreakdown, SubCategoryBreakdown } from '@expense-tracker/shared';
 
 export default function ReportsScreen() {
   const { colors } = useTheme();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const currentMonthKey = new Date().toISOString().slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState(currentMonthKey);
   const [summary, setSummary] = useState<ExpenseSummary | null>(null);
@@ -30,6 +33,12 @@ export default function ReportsScreen() {
   const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({});
 
   const loadReport = useCallback(async () => {
+    if (authLoading) return;
+    if (!isAuthenticated || !user?.id) {
+      setSummary(null);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     try {
       const data = await expenseService.getSummary(selectedMonth);
@@ -39,7 +48,7 @@ export default function ReportsScreen() {
     } finally {
       setLoading(false);
     }
-  }, [selectedMonth]);
+  }, [selectedMonth, authLoading, isAuthenticated, user?.id]);
 
   useEffect(() => {
     loadReport();
@@ -101,13 +110,18 @@ export default function ReportsScreen() {
         onSelectMonth={(month) => setSelectedMonth(month)}
       />
 
-      {loading ? (
+      {loading || authLoading ? (
         <View style={styles.centerLoading}>
           <ActivityIndicator size="large" color={colors.primary} />
           <Text style={[styles.loadingText, { color: colors.textSecondary }]}>
             Generating analytics...
           </Text>
         </View>
+      ) : !isAuthenticated ? (
+        <SignInPromptCard
+          title="Reports Locked"
+          subtitle="Sign in from Settings to view your monthly financial reports and export CSVs."
+        />
       ) : (
         <>
           {/* Headline Overview Card */}
@@ -200,7 +214,7 @@ export default function ReportsScreen() {
 
               {summary!.categoryBreakdown.map((cat: CategoryBreakdown) => {
                 const isExpanded = !!expandedCats[cat.id];
-                const catColor = cat.color || colors.primary;
+                const catColor = colors.accent;
                 return (
                   <View
                     key={cat.id}

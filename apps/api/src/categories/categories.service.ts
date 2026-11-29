@@ -1,74 +1,71 @@
-import { Injectable, OnModuleInit, BadRequestException, NotFoundException } from '@nestjs/common';
+import { Injectable, BadRequestException, NotFoundException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 
+const DEFAULT_CATEGORY_PRESETS = [
+  {
+    name: 'Food & Dining',
+    icon: 'restaurant',
+    color: '#6F4E37',
+    monthlyBudgetLimit: 12000,
+    sortOrder: 1,
+    subs: ['Swiggy / Zomato', 'Groceries & Blinkit', 'Coffee & Snacks', 'Dining Out', 'General'],
+  },
+  {
+    name: 'Transport',
+    icon: 'car-sport',
+    color: '#6F4E37',
+    monthlyBudgetLimit: 6000,
+    sortOrder: 2,
+    subs: ['Fuel (Petrol/Diesel)', 'Cab / Auto (Uber/Ola)', 'Metro & Bus', 'Flights', 'General'],
+  },
+  {
+    name: 'Bills & Utilities',
+    icon: 'flash',
+    color: '#6F4E37',
+    monthlyBudgetLimit: 8000,
+    sortOrder: 3,
+    subs: ['Electricity', 'Wi-Fi & Mobile Recharge', 'House Rent', 'Subscriptions (OTT/Apps)', 'General'],
+  },
+  {
+    name: 'Shopping',
+    icon: 'cart',
+    color: '#6F4E37',
+    monthlyBudgetLimit: 8000,
+    sortOrder: 4,
+    subs: ['Clothing & Fashion', 'Electronics & Gadgets', 'Home & Kitchen', 'Personal Care', 'General'],
+  },
+  {
+    name: 'Business & Ops',
+    icon: 'briefcase',
+    color: '#6F4E37',
+    monthlyBudgetLimit: 15000,
+    sortOrder: 5,
+    subs: ['Software & SaaS', 'Client Meetings', 'Business Travel', 'Office Supplies', 'General'],
+  },
+  {
+    name: 'Health & Fitness',
+    icon: 'heart',
+    color: '#6F4E37',
+    monthlyBudgetLimit: 5000,
+    sortOrder: 6,
+    subs: ['Doctor & Pharmacy', 'Fitness & Gym', 'Salon & Grooming', 'General'],
+  },
+];
+
 @Injectable()
-export class CategoriesService implements OnModuleInit {
+export class CategoriesService {
   constructor(private prisma: PrismaService) {}
 
-  async onModuleInit() {
-    await this.seedDefaultsIfNeeded();
-  }
-
-  async seedDefaultsIfNeeded() {
-    const presets = [
-      {
-        name: 'Food & Dining',
-        icon: 'restaurant',
-        color: '#f59e0b',
-        monthlyBudgetLimit: 12000,
-        sortOrder: 1,
-        subs: ['Swiggy / Zomato', 'Groceries & Blinkit', 'Coffee & Snacks', 'Dining Out', 'General'],
-      },
-      {
-        name: 'Transport',
-        icon: 'car-sport',
-        color: '#06b6d4',
-        monthlyBudgetLimit: 6000,
-        sortOrder: 2,
-        subs: ['Fuel (Petrol/Diesel)', 'Cab / Auto (Uber/Ola)', 'Metro & Bus', 'Flights', 'General'],
-      },
-      {
-        name: 'Bills & Utilities',
-        icon: 'flash',
-        color: '#eab308',
-        monthlyBudgetLimit: 8000,
-        sortOrder: 3,
-        subs: ['Electricity', 'Wi-Fi & Mobile Recharge', 'House Rent', 'Subscriptions (OTT/Apps)', 'General'],
-      },
-      {
-        name: 'Shopping',
-        icon: 'cart',
-        color: '#ec4899',
-        monthlyBudgetLimit: 8000,
-        sortOrder: 4,
-        subs: ['Clothing & Fashion', 'Electronics & Gadgets', 'Home & Kitchen', 'Personal Care', 'General'],
-      },
-      {
-        name: 'Business & Ops',
-        icon: 'briefcase',
-        color: '#3b82f6',
-        monthlyBudgetLimit: 15000,
-        sortOrder: 5,
-        subs: ['Software & SaaS', 'Client Meetings', 'Business Travel', 'Office Supplies', 'General'],
-      },
-      {
-        name: 'Health & Fitness',
-        icon: 'heart',
-        color: '#8b5cf6',
-        monthlyBudgetLimit: 5000,
-        sortOrder: 6,
-        subs: ['Doctor & Pharmacy', 'Fitness & Gym', 'Salon & Grooming', 'General'],
-      },
-    ];
-
-    for (const cat of presets) {
+  async seedDefaultsForUser(userId: string) {
+    for (const cat of DEFAULT_CATEGORY_PRESETS) {
       let existingCat = await this.prisma.category.findFirst({
-        where: { name: cat.name, deletedAt: null },
+        where: { userId, name: cat.name, deletedAt: null },
       });
 
       if (!existingCat) {
         existingCat = await this.prisma.category.create({
           data: {
+            userId,
             name: cat.name,
             icon: cat.icon,
             color: cat.color,
@@ -77,25 +74,17 @@ export class CategoriesService implements OnModuleInit {
             isArchived: false,
           },
         });
-      } else {
-        await this.prisma.category.update({
-          where: { id: existingCat.id },
-          data: {
-            icon: existingCat.icon || cat.icon,
-            color: existingCat.color || cat.color,
-            monthlyBudgetLimit: existingCat.monthlyBudgetLimit || cat.monthlyBudgetLimit,
-          },
-        });
       }
 
       let subOrder = 1;
       for (const sub of cat.subs) {
         const existingSub = await this.prisma.subCategory.findFirst({
-          where: { categoryId: existingCat.id, name: sub, deletedAt: null },
+          where: { userId, categoryId: existingCat.id, name: sub, deletedAt: null },
         });
         if (!existingSub) {
           await this.prisma.subCategory.create({
             data: {
+              userId,
               categoryId: existingCat.id,
               name: sub,
               icon: cat.icon,
@@ -107,16 +96,18 @@ export class CategoriesService implements OnModuleInit {
       }
     }
 
-    // Ensure all categories have a "General" fallback
-    const allCategories = await this.prisma.category.findMany({ where: { deletedAt: null } });
-    for (const cat of allCategories) {
+    const userCategories = await this.prisma.category.findMany({
+      where: { userId, deletedAt: null },
+    });
+    for (const cat of userCategories) {
       const subs = await this.prisma.subCategory.findMany({
-        where: { categoryId: cat.id, deletedAt: null },
+        where: { userId, categoryId: cat.id, deletedAt: null },
       });
       const hasGeneral = subs.some((s) => s.name.toLowerCase() === 'general');
       if (!hasGeneral) {
         await this.prisma.subCategory.create({
           data: {
+            userId,
             categoryId: cat.id,
             name: 'General',
             icon: cat.icon || 'pricetag',
@@ -128,8 +119,19 @@ export class CategoriesService implements OnModuleInit {
     }
   }
 
-  async findAll(includeArchived = false) {
-    const whereCat: any = { deletedAt: null };
+  async ensureUserHasCategories(userId: string) {
+    const count = await this.prisma.category.count({
+      where: { userId, deletedAt: null },
+    });
+    if (count === 0) {
+      await this.seedDefaultsForUser(userId);
+    }
+  }
+
+  async findAll(userId: string, includeArchived = false) {
+    await this.ensureUserHasCategories(userId);
+
+    const whereCat: any = { userId, deletedAt: null };
     if (!includeArchived) {
       whereCat.isArchived = false;
     }
@@ -139,7 +141,7 @@ export class CategoriesService implements OnModuleInit {
       orderBy: { sortOrder: 'asc' },
     });
 
-    const whereSub: any = { deletedAt: null };
+    const whereSub: any = { userId, deletedAt: null };
     if (!includeArchived) {
       whereSub.isArchived = false;
     }
@@ -155,35 +157,39 @@ export class CategoriesService implements OnModuleInit {
     }));
   }
 
-  async findOne(id: string) {
-    const category = await this.prisma.category.findUnique({
-      where: { id },
+  async findOne(userId: string, id: string) {
+    const category = await this.prisma.category.findFirst({
+      where: { id, userId, deletedAt: null },
       include: {
         subCategories: {
-          where: { deletedAt: null },
+          where: { userId, deletedAt: null },
           orderBy: { sortOrder: 'asc' },
         },
       },
     });
-    if (!category || category.deletedAt) throw new NotFoundException('Category not found');
+    if (!category) throw new NotFoundException('Category not found');
     return category;
   }
 
-  async createCategory(data: {
-    name: string;
-    icon?: string;
-    color?: string;
-    monthlyBudgetLimit?: number;
-    sortOrder?: number;
-  }) {
+  async createCategory(
+    userId: string,
+    data: {
+      name: string;
+      icon?: string;
+      color?: string;
+      monthlyBudgetLimit?: number;
+      sortOrder?: number;
+    },
+  ) {
     if (!data.name?.trim()) {
       throw new BadRequestException('Category name is required');
     }
     const cat = await this.prisma.category.create({
       data: {
+        userId,
         name: data.name.trim(),
         icon: data.icon || 'folder',
-        color: data.color || '#6366f1',
+        color: data.color || '#6F4E37',
         monthlyBudgetLimit: data.monthlyBudgetLimit,
         sortOrder: data.sortOrder || 0,
         isArchived: false,
@@ -193,6 +199,7 @@ export class CategoriesService implements OnModuleInit {
     // Auto-create "General" fallback sub-category so user is never blocked
     await this.prisma.subCategory.create({
       data: {
+        userId,
         categoryId: cat.id,
         name: 'General',
         icon: data.icon || 'pricetag',
@@ -201,10 +208,11 @@ export class CategoriesService implements OnModuleInit {
       },
     });
 
-    return this.findOne(cat.id);
+    return this.findOne(userId, cat.id);
   }
 
   async updateCategory(
+    userId: string,
     id: string,
     data: {
       name?: string;
@@ -215,32 +223,33 @@ export class CategoriesService implements OnModuleInit {
       sortOrder?: number;
     },
   ) {
-    await this.findOne(id);
+    await this.findOne(userId, id);
     return this.prisma.category.update({
       where: { id },
       data,
     });
   }
 
-  async deleteCategory(id: string, reassignToId?: string) {
-    await this.findOne(id);
+  async deleteCategory(userId: string, id: string, reassignToId?: string) {
+    await this.findOne(userId, id);
     const expenseCount = await this.prisma.expense.count({
-      where: { categoryId: id, deletedAt: null },
+      where: { userId, categoryId: id, deletedAt: null },
     });
 
     const savingsCount = await this.prisma.savedEntry.count({
-      where: { categoryId: id },
+      where: { userId, categoryId: id },
     });
 
     if (expenseCount > 0 || savingsCount > 0) {
       if (reassignToId) {
-        // Reassign expenses and savings to target category
+        await this.findOne(userId, reassignToId);
+        // Reassign expenses and savings to target category owned by same user
         await this.prisma.expense.updateMany({
-          where: { categoryId: id, deletedAt: null },
+          where: { userId, categoryId: id, deletedAt: null },
           data: { categoryId: reassignToId, subCategoryId: null },
         });
         await this.prisma.savedEntry.updateMany({
-          where: { categoryId: id },
+          where: { userId, categoryId: id },
           data: { categoryId: reassignToId, subCategoryId: null },
         });
       } else {
@@ -260,19 +269,23 @@ export class CategoriesService implements OnModuleInit {
   }
 
   // --- SubCategories ---
-  async createSubCategory(data: {
-    categoryId: string;
-    name: string;
-    icon?: string;
-    color?: string;
-    sortOrder?: number;
-  }) {
+  async createSubCategory(
+    userId: string,
+    data: {
+      categoryId: string;
+      name: string;
+      icon?: string;
+      color?: string;
+      sortOrder?: number;
+    },
+  ) {
     if (!data.name?.trim() || !data.categoryId) {
       throw new BadRequestException('Category ID and sub-category name are required');
     }
-    await this.findOne(data.categoryId);
+    await this.findOne(userId, data.categoryId);
     return this.prisma.subCategory.create({
       data: {
+        userId,
         categoryId: data.categoryId,
         name: data.name.trim(),
         icon: data.icon || 'pricetag',
@@ -284,6 +297,7 @@ export class CategoriesService implements OnModuleInit {
   }
 
   async updateSubCategory(
+    userId: string,
     id: string,
     data: {
       name?: string;
@@ -293,7 +307,7 @@ export class CategoriesService implements OnModuleInit {
       sortOrder?: number;
     },
   ) {
-    const existing = await this.prisma.subCategory.findFirst({ where: { id, deletedAt: null } });
+    const existing = await this.prisma.subCategory.findFirst({ where: { id, userId, deletedAt: null } });
     if (!existing) throw new NotFoundException('Sub-category not found');
     return this.prisma.subCategory.update({
       where: { id },
@@ -301,17 +315,21 @@ export class CategoriesService implements OnModuleInit {
     });
   }
 
-  async deleteSubCategory(id: string, reassignToId?: string) {
-    const existing = await this.prisma.subCategory.findFirst({ where: { id, deletedAt: null } });
+  async deleteSubCategory(userId: string, id: string, reassignToId?: string) {
+    const existing = await this.prisma.subCategory.findFirst({ where: { id, userId, deletedAt: null } });
     if (!existing) throw new NotFoundException('Sub-category not found');
     const expenseCount = await this.prisma.expense.count({
-      where: { subCategoryId: id, deletedAt: null },
+      where: { userId, subCategoryId: id, deletedAt: null },
     });
 
     if (expenseCount > 0) {
       if (reassignToId) {
+        const target = await this.prisma.subCategory.findFirst({
+          where: { id: reassignToId, userId, deletedAt: null },
+        });
+        if (!target) throw new NotFoundException('Target sub-category not found');
         await this.prisma.expense.updateMany({
-          where: { subCategoryId: id, deletedAt: null },
+          where: { userId, subCategoryId: id, deletedAt: null },
           data: { subCategoryId: reassignToId },
         });
       } else {

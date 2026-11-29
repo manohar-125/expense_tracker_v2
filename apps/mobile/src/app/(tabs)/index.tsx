@@ -17,8 +17,10 @@ import { File, Paths } from 'expo-file-system';
 import { MonthScroller } from '../../components/MonthScroller';
 import { BudgetGauge } from '../../components/BudgetGauge';
 import { BudgetPlannerSheet } from '../../components/BudgetPlannerSheet';
+import { SignInPromptCard } from '../../components/SignInPromptCard';
 import { theme } from '../../theme/colors';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
 import { expenseService, ExpenseItem } from '../../features/expenses/expenseService';
 import { savingsService } from '../../services/savingsService';
 import { categoryService } from '../../services/categoryService';
@@ -37,6 +39,7 @@ const RefreshControl = RNRefreshControl as any;
 export default function HomeScreen() {
   const router = useRouter();
   const { colors, isDark } = useTheme();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const currentMonthKey = new Date().toISOString().slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState(currentMonthKey);
   const [summary, setSummary] = useState<ExpenseSummary | null>(null);
@@ -55,6 +58,16 @@ export default function HomeScreen() {
   const [exporting, setExporting] = useState(false);
 
   const loadData = useCallback(async () => {
+    if (authLoading) return;
+    if (!isAuthenticated || !user?.id) {
+      setSummary(null);
+      setInvSummary(null);
+      setRecentExpenses([]);
+      setRecentSavings([]);
+      setCategories([]);
+      setLoading(false);
+      return;
+    }
     try {
       const [sum, expenses, savings, cats, invSum] = await Promise.all([
         expenseService.getSummary(selectedMonth),
@@ -73,7 +86,7 @@ export default function HomeScreen() {
     } finally {
       setLoading(false);
     }
-  }, [selectedMonth]);
+  }, [selectedMonth, authLoading, isAuthenticated, user?.id]);
 
   useFocusEffect(
     useCallback(() => {
@@ -102,7 +115,22 @@ export default function HomeScreen() {
     }));
   };
 
+  const promptSignIn = () => {
+    Alert.alert(
+      'Sign In Required',
+      'Sign in from the Settings tab to manage budgets or export your personal data.',
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Go to Settings', onPress: () => router.push('/(tabs)/settings') },
+      ],
+    );
+  };
+
   const handleExportCsv = async () => {
+    if (!isAuthenticated) {
+      promptSignIn();
+      return;
+    }
     setExporting(true);
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -141,21 +169,25 @@ export default function HomeScreen() {
 
   return (
     <ScrollView
-      style={styles.container}
+      style={[styles.container, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.contentContainer}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
     >
       {/* Top Header Row with Actions */}
-      <View style={styles.headerRow}>
+      <View style={[styles.headerRow, { backgroundColor: colors.background }]}>
         <View style={styles.headerTextWrap}>
-          <Text style={styles.headerGreeting}>Command Center</Text>
-          <Text style={styles.headerSub}>Personal & Business Finance</Text>
+          <Text style={[styles.headerGreeting, { color: colors.text }]}>Personal Finance Book</Text>
+          <Text style={[styles.headerSub, { color: colors.textSecondary }]}>Personal Ledger & Wealth</Text>
         </View>
 
         <View style={styles.headerActions}>
           <TouchableOpacity
-            style={styles.headerIconBtn}
+            style={[styles.headerIconBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
             onPress={() => {
+              if (!isAuthenticated) {
+                promptSignIn();
+                return;
+              }
               try {
                 Haptics.selectionAsync();
               } catch { }
@@ -163,19 +195,19 @@ export default function HomeScreen() {
             }}
             activeOpacity={0.7}
           >
-            <Ionicons name="options-outline" size={18} color={theme.colors.text} />
+            <Ionicons name="options-outline" size={18} color={colors.text} />
           </TouchableOpacity>
 
           <TouchableOpacity
-            style={styles.headerIconBtn}
+            style={[styles.headerIconBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
             onPress={handleExportCsv}
             disabled={exporting}
             activeOpacity={0.7}
           >
             {exporting ? (
-              <ActivityIndicator size="small" color={theme.colors.primary} />
+              <ActivityIndicator size="small" color={colors.primary} />
             ) : (
-              <Ionicons name="download-outline" size={18} color={theme.colors.text} />
+              <Ionicons name="download-outline" size={18} color={colors.text} />
             )}
           </TouchableOpacity>
         </View>
@@ -187,13 +219,19 @@ export default function HomeScreen() {
         onSelectMonth={(month) => setSelectedMonth(month)}
       />
 
-      {loading ? (
+      {loading || authLoading ? (
         <View style={styles.centerLoading}>
-          <ActivityIndicator size="large" color={theme.colors.primary} />
-          <Text style={styles.loadingText}>Loading financial metrics...</Text>
+          <ActivityIndicator size="large" color={colors.primary} />
+          <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Loading financial metrics...</Text>
         </View>
       ) : (
         <View style={styles.body}>
+          {!isAuthenticated ? (
+            <SignInPromptCard
+              title="Welcome to Personal Finance Book"
+              subtitle="Sign in from the Settings tab to view your personal dashboard, budgets, and transactions."
+            />
+          ) : null}
           {/* ======================================================== */}
           {/* BLOCK 1: Hero Financial Health & Mindful Savings Strip   */}
           {/* ======================================================== */}
@@ -208,28 +246,31 @@ export default function HomeScreen() {
 
             {/* Compact Mindful Wealth Kept Strip */}
             <TouchableOpacity
-              style={styles.wealthKeptStrip}
+              style={[
+                styles.wealthKeptStrip,
+                { backgroundColor: colors.savingsLight, borderColor: colors.cardBorder },
+              ]}
               onPress={() => router.push('/(tabs)/add')}
               activeOpacity={0.85}
             >
               <View style={styles.wealthStripLeft}>
-                <View style={styles.wealthIconCircle}>
-                  <Ionicons name="sparkles" size={14} color="#10B981" />
+                <View style={[styles.wealthIconCircle, { backgroundColor: colors.card }]}>
+                  <Ionicons name="sparkles" size={14} color={colors.accent} />
                 </View>
                 <View style={styles.wealthTextWrap}>
-                  <Text style={styles.wealthTitle} numberOfLines={1}>
+                  <Text style={[styles.wealthTitle, { color: colors.text }]} numberOfLines={1}>
                     ₹{totalSaved.toLocaleString('en-IN')} Kept · {savingsWins}{' '}
                     {savingsWins === 1 ? 'win' : 'wins'}
                   </Text>
-                  <Text style={styles.wealthSub} numberOfLines={1}>
-                    {Boolean(streakDays > 0) ? `🔥 ${streakDays}d streak · ` : ''}Money safe in pocket
+                  <Text style={[styles.wealthSub, { color: colors.accent }]} numberOfLines={1}>
+                    {Boolean(streakDays > 0) ? `${streakDays}d streak · ` : ''}Money safe in pocket
                   </Text>
                 </View>
               </View>
 
-              <View style={styles.wealthActionPill}>
-                <Text style={styles.wealthActionText}>+ Log Win</Text>
-                <Ionicons name="chevron-forward" size={14} color="#10B981" />
+              <View style={[styles.wealthActionPill, { backgroundColor: colors.card }]}>
+                <Text style={[styles.wealthActionText, { color: colors.accent }]}>+ Log Win</Text>
+                <Ionicons name="chevron-forward" size={14} color={colors.accent} />
               </View>
             </TouchableOpacity>
           </View>
@@ -239,15 +280,15 @@ export default function HomeScreen() {
           {/* ======================================================== */}
           <View style={styles.pulseRow}>
             {/* Tile 1: Safe / Day */}
-            <View style={styles.pulseCard}>
-              <View style={[styles.pulseIconWrap, { backgroundColor: 'rgba(99, 102, 241, 0.15)' }]}>
-                <Ionicons name="speedometer-outline" size={16} color={theme.colors.primary} />
+            <View style={[styles.pulseCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+              <View style={[styles.pulseIconWrap, { backgroundColor: colors.primaryLight }]}>
+                <Ionicons name="speedometer-outline" size={16} color={colors.primary} />
               </View>
-              <Text style={styles.pulseLabel} numberOfLines={1}>
+              <Text style={[styles.pulseLabel, { color: colors.textMuted }]} numberOfLines={1}>
                 SAFE / DAY
               </Text>
               <Text
-                style={styles.pulseValue}
+                style={[styles.pulseValue, { color: colors.text }]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
                 minimumFontScale={0.75}
@@ -257,15 +298,12 @@ export default function HomeScreen() {
             </View>
 
             {/* Tile 2: Est. Total */}
-            <View style={styles.pulseCard}>
+            <View style={[styles.pulseCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               <View
                 style={[
                   styles.pulseIconWrap,
                   {
-                    backgroundColor:
-                      projectedSpend > totalBudget
-                        ? 'rgba(255, 87, 87, 0.15)'
-                        : 'rgba(16, 185, 129, 0.15)',
+                    backgroundColor: colors.primaryLight,
                   },
                 ]}
               >
@@ -278,18 +316,18 @@ export default function HomeScreen() {
                   size={16}
                   color={
                     projectedSpend > totalBudget
-                      ? theme.colors.outflow
-                      : theme.colors.success
+                      ? colors.outflow
+                      : colors.success
                   }
                 />
               </View>
-              <Text style={styles.pulseLabel} numberOfLines={1}>
+              <Text style={[styles.pulseLabel, { color: colors.textMuted }]} numberOfLines={1}>
                 EST. TOTAL
               </Text>
               <Text
                 style={[
                   styles.pulseValue,
-                  Boolean(projectedSpend > totalBudget) && { color: theme.colors.outflow },
+                  { color: projectedSpend > totalBudget ? colors.outflow : colors.text },
                 ]}
                 numberOfLines={1}
                 adjustsFontSizeToFit
@@ -372,47 +410,47 @@ export default function HomeScreen() {
 
           {/* Top 4 Spend Categories */}
           {Boolean(topCategories.length > 0) ? (
-            <View style={styles.cardBlock}>
+            <View style={[styles.cardBlock, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
               <View style={styles.cardBlockHeader}>
                 <View>
-                  <Text style={styles.cardBlockTitle}>Top Categories</Text>
-                  <Text style={styles.cardBlockSub}>Tap to view sub-category spend</Text>
+                  <Text style={[styles.cardBlockTitle, { color: colors.text }]}>Top Categories</Text>
+                  <Text style={[styles.cardBlockSub, { color: colors.textSecondary }]}>Tap to view sub-category spend</Text>
                 </View>
                 <TouchableOpacity onPress={() => router.push('/reports')}>
-                  <Text style={styles.cardBlockAction}>Reports →</Text>
+                  <Text style={[styles.cardBlockAction, { color: colors.accent }]}>Reports →</Text>
                 </TouchableOpacity>
               </View>
 
               <View style={styles.categoryStack}>
                 {topCategories.map((cat: CategoryBreakdown) => {
                   const isExpanded = !!expandedCatIds[cat.id];
-                  const catColor = cat.color || theme.colors.primary;
+                  const catColor = colors.accent;
                   const catIcon = (cat.icon as any) || 'folder';
                   const percentOfTotal = cat.percentage;
                   const hasSubCategories = Boolean(cat.subCategories && cat.subCategories.length > 0);
 
                   return (
-                    <View key={cat.id} style={styles.catItemWrapper}>
+                    <View key={cat.id} style={[styles.catItemWrapper, { borderBottomColor: colors.divider }]}>
                       <TouchableOpacity
                         style={styles.catItemRow}
                         onPress={() => toggleCategoryExpand(cat.id)}
                         activeOpacity={0.7}
                       >
-                        <View style={[styles.catIconPill, { backgroundColor: `${catColor}20` }]}>
+                        <View style={[styles.catIconPill, { backgroundColor: colors.primaryLight }]}>
                           <Ionicons name={catIcon} size={16} color={catColor} />
                         </View>
 
                         <View style={styles.catContentWrap}>
                           <View style={styles.catNameAndAmountRow}>
-                            <Text style={styles.catNameText} numberOfLines={1}>
+                            <Text style={[styles.catNameText, { color: colors.text }]} numberOfLines={1}>
                               {cat.name}
                             </Text>
-                            <Text style={styles.catAmountText} numberOfLines={1}>
+                            <Text style={[styles.catAmountText, { color: colors.text }]} numberOfLines={1}>
                               ₹{Math.round(cat.amount).toLocaleString('en-IN')}
                             </Text>
                           </View>
 
-                          <View style={styles.catTrackBar}>
+                          <View style={[styles.catTrackBar, { backgroundColor: colors.cardElevated }]}>
                             <View
                               style={[
                                 styles.catTrackFill,
@@ -428,31 +466,31 @@ export default function HomeScreen() {
                         <Ionicons
                           name={isExpanded ? 'chevron-up' : 'chevron-down'}
                           size={14}
-                          color={theme.colors.textMuted}
+                          color={colors.textMuted}
                           style={styles.catChevron}
                         />
                       </TouchableOpacity>
 
                       {/* Sub-Category Accordion Content */}
                       {Boolean(isExpanded) ? (
-                        <View style={styles.subAccordionBox}>
+                        <View style={[styles.subAccordionBox, { borderLeftColor: colors.border }]}>
                           {hasSubCategories ? (
                             cat.subCategories.map((sub) => (
                               <View key={sub.id} style={styles.subRow}>
                                 <View style={styles.subRowLeft}>
                                   <View style={[styles.subDot, { backgroundColor: catColor }]} />
-                                  <Text style={styles.subNameText} numberOfLines={1}>
+                                  <Text style={[styles.subNameText, { color: colors.textSecondary }]} numberOfLines={1}>
                                     {sub.name}
                                   </Text>
                                 </View>
-                                <Text style={styles.subAmountText} numberOfLines={1}>
+                                <Text style={[styles.subAmountText, { color: colors.text }]} numberOfLines={1}>
                                   ₹{Math.round(sub.amount).toLocaleString('en-IN')}{' '}
-                                  <Text style={styles.subPercentText}>({sub.percentage}%)</Text>
+                                  <Text style={[styles.subPercentText, { color: colors.textMuted }]}>({sub.percentage}%)</Text>
                                 </Text>
                               </View>
                             ))
                           ) : (
-                            <Text style={styles.noSubText}>All expenses logged in General</Text>
+                            <Text style={[styles.noSubText, { color: colors.textMuted }]}>All expenses logged in General</Text>
                           )}
                         </View>
                       ) : null}
@@ -464,23 +502,23 @@ export default function HomeScreen() {
           ) : null}
 
           {/* Last 5 Transactions */}
-          <View style={styles.cardBlock}>
+          <View style={[styles.cardBlock, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <View style={styles.cardBlockHeader}>
               <View>
-                <Text style={styles.cardBlockTitle}>Recent Transactions</Text>
-                <Text style={styles.cardBlockSub}>Latest outflows</Text>
+                <Text style={[styles.cardBlockTitle, { color: colors.text }]}>Recent Transactions</Text>
+                <Text style={[styles.cardBlockSub, { color: colors.textSecondary }]}>Latest outflows</Text>
               </View>
               <TouchableOpacity onPress={() => router.push('/(tabs)/expenses')}>
-                <Text style={styles.cardBlockAction}>View All →</Text>
+                <Text style={[styles.cardBlockAction, { color: colors.accent }]}>View All →</Text>
               </TouchableOpacity>
             </View>
 
             {recentExpenses.length === 0 ? (
               <View style={styles.emptyStateBox}>
-                <Ionicons name="receipt-outline" size={28} color={theme.colors.textMuted} />
-                <Text style={styles.emptyStateText}>No expenses logged this month</Text>
+                <Ionicons name="receipt-outline" size={28} color={colors.textMuted} />
+                <Text style={[styles.emptyStateText, { color: colors.textSecondary }]}>No expenses logged this month</Text>
                 <TouchableOpacity
-                  style={styles.emptyAddBtn}
+                  style={[styles.emptyAddBtn, { backgroundColor: colors.primary }]}
                   onPress={() => router.push('/(tabs)/add')}
                   activeOpacity={0.8}
                 >
@@ -496,35 +534,35 @@ export default function HomeScreen() {
                   return (
                     <TouchableOpacity
                       key={exp.id}
-                      style={styles.txRow}
+                      style={[styles.txRow, { borderBottomColor: colors.divider }]}
                       onPress={() => router.push(`/expense/${exp.id}`)}
                       activeOpacity={0.7}
                     >
                       <View
                         style={[
                           styles.txIconBox,
-                          { backgroundColor: `${exp.categoryColor || theme.colors.primary}20` },
+                          { backgroundColor: colors.primaryLight },
                         ]}
                       >
                         <Ionicons
                           name={(exp.categoryIcon as any) || 'receipt-outline'}
                           size={16}
-                          color={exp.categoryColor || theme.colors.primary}
+                          color={colors.accent}
                         />
                       </View>
 
                       <View style={styles.txMainInfo}>
-                        <Text style={styles.txTitle} numberOfLines={1} ellipsizeMode="tail">
+                        <Text style={[styles.txTitle, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">
                           {exp.description || exp.categoryName || 'Expense'}
                         </Text>
-                        <Text style={styles.txSubtitle} numberOfLines={1} ellipsizeMode="tail">
+                        <Text style={[styles.txSubtitle, { color: colors.textMuted }]} numberOfLines={1} ellipsizeMode="tail">
                           {exp.categoryName} • {exp.subCategoryName || 'General'} • {exp.expenseDate}
                         </Text>
                       </View>
 
                       <View style={styles.txRightCol}>
                         <Text
-                          style={styles.txAmount}
+                          style={[styles.txAmount, { color: colors.text }]}
                           numberOfLines={1}
                           adjustsFontSizeToFit
                           minimumFontScale={0.8}
@@ -623,9 +661,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+    backgroundColor: theme.colors.savingsLight,
     borderWidth: 1,
-    borderColor: 'rgba(16, 185, 129, 0.25)',
+    borderColor: theme.colors.cardBorder,
     borderRadius: theme.radius.lg,
     paddingVertical: 12,
     paddingHorizontal: 14,
@@ -641,7 +679,7 @@ const styles = StyleSheet.create({
     width: 30,
     height: 30,
     borderRadius: 15,
-    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    backgroundColor: theme.colors.card,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -657,7 +695,7 @@ const styles = StyleSheet.create({
   },
   wealthSub: {
     fontSize: 11,
-    color: '#10B981',
+    color: theme.colors.accent,
     fontWeight: '600',
     marginTop: 1,
   },
@@ -665,7 +703,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: 'rgba(16, 185, 129, 0.2)',
+    backgroundColor: theme.colors.card,
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: theme.radius.pill,
@@ -674,7 +712,7 @@ const styles = StyleSheet.create({
   wealthActionText: {
     fontSize: 11,
     fontWeight: '700',
-    color: '#10B981',
+    color: theme.colors.accent,
   },
 
   // BLOCK 2: 3 Equal-width Pulse Bento Tiles
@@ -865,7 +903,7 @@ const styles = StyleSheet.create({
   },
   catTrackBar: {
     height: 5,
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
+    backgroundColor: theme.colors.cardElevated,
     borderRadius: 3,
     overflow: 'hidden',
   },

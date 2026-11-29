@@ -1,5 +1,7 @@
 import { Controller, Get } from '@nestjs/common';
+import { Public } from './auth/jwt-auth.guard';
 
+@Public()
 @Controller()
 export class AppController {
   @Get()

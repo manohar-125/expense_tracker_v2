@@ -15,6 +15,7 @@ import * as Haptics from 'expo-haptics';
 import { Category, BudgetSummary } from '@expense-tracker/shared';
 import { budgetService } from '../services/budgetService';
 import { theme } from '../theme/colors';
+import { useTheme } from '../context/ThemeContext';
 
 interface BudgetPlannerSheetProps {
   visible: boolean;
@@ -31,6 +32,7 @@ export const BudgetPlannerSheet: React.FC<BudgetPlannerSheetProps> = ({
   onClose,
   onBudgetUpdated,
 }) => {
+  const { colors } = useTheme();
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [totalBudget, setTotalBudget] = useState('50000');
@@ -113,36 +115,36 @@ export const BudgetPlannerSheet: React.FC<BudgetPlannerSheetProps> = ({
   return (
     <Modal visible={visible} animationType="slide" transparent onRequestClose={onClose}>
       <View style={styles.backdrop}>
-        <View style={styles.sheet}>
+        <View style={[styles.sheet, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           {/* Header */}
-          <View style={styles.header}>
+          <View style={[styles.header, { borderBottomColor: colors.divider }]}>
             <View>
-              <Text style={styles.title}>Budget Planner</Text>
-              <Text style={styles.subtitle}>Allocate limits for {month}</Text>
+              <Text style={[styles.title, { color: colors.text }]}>Budget Planner</Text>
+              <Text style={[styles.subtitle, { color: colors.textSecondary }]}>Allocate limits for {month}</Text>
             </View>
             <TouchableOpacity onPress={onClose} style={styles.closeBtn}>
-              <Ionicons name="close" size={22} color={theme.colors.textSecondary} />
+              <Ionicons name="close" size={22} color={colors.textSecondary} />
             </TouchableOpacity>
           </View>
 
           {loading ? (
             <View style={styles.centerLoading}>
-              <ActivityIndicator size="large" color={theme.colors.primary} />
+              <ActivityIndicator size="large" color={colors.primary} />
             </View>
           ) : (
             <ScrollView style={styles.body} showsVerticalScrollIndicator={false}>
               {/* Overall Monthly Budget */}
-              <View style={styles.card}>
-                <Text style={styles.cardLabel}>Overall Monthly Target (₹)</Text>
+              <View style={[styles.card, { backgroundColor: colors.cardElevated, borderColor: colors.border }]}>
+                <Text style={[styles.cardLabel, { color: colors.textSecondary }]}>Overall Monthly Target (₹)</Text>
                 <View style={styles.amountInputRow}>
-                  <Text style={styles.currencySymbol}>₹</Text>
+                  <Text style={[styles.currencySymbol, { color: colors.text }]}>₹</Text>
                   <TextInput
-                    style={styles.amountInput}
+                    style={[styles.amountInput, { color: colors.text }]}
                     keyboardType="numeric"
                     value={totalBudget}
                     onChangeText={setTotalBudget}
                     placeholder="50000"
-                    placeholderTextColor={theme.colors.textMuted}
+                    placeholderTextColor={colors.textMuted}
                   />
                 </View>
 
@@ -150,18 +152,18 @@ export const BudgetPlannerSheet: React.FC<BudgetPlannerSheetProps> = ({
                 <View
                   style={[
                     styles.unallocatedPill,
-                    unallocated < 0 && styles.unallocatedOver,
+                    { backgroundColor: unallocated < 0 ? colors.dangerLight : colors.savingsLight },
                   ]}
                 >
                   <Ionicons
                     name={unallocated >= 0 ? 'checkmark-circle' : 'alert-circle'}
                     size={16}
-                    color={unallocated >= 0 ? theme.colors.success : theme.colors.danger}
+                    color={unallocated >= 0 ? colors.success : colors.danger}
                   />
                   <Text
                     style={[
                       styles.unallocatedText,
-                      unallocated < 0 && styles.unallocatedTextOver,
+                      { color: unallocated < 0 ? colors.danger : colors.success },
                     ]}
                   >
                     {unallocated >= 0
@@ -173,50 +175,50 @@ export const BudgetPlannerSheet: React.FC<BudgetPlannerSheetProps> = ({
 
               {/* Rollover Toggle */}
               <TouchableOpacity
-                style={styles.rolloverRow}
+                style={[styles.rolloverRow, { backgroundColor: colors.background, borderColor: colors.border }]}
                 onPress={() => setRolloverUnused(!rolloverUnused)}
                 activeOpacity={0.8}
               >
                 <View style={styles.rolloverTextWrap}>
-                  <Text style={styles.rolloverTitle}>Rollover Unused Budget</Text>
-                  <Text style={styles.rolloverDesc}>
+                  <Text style={[styles.rolloverTitle, { color: colors.text }]}>Rollover Unused Budget</Text>
+                  <Text style={[styles.rolloverDesc, { color: colors.textSecondary }]}>
                     Add unspent surplus to next month's allowance
                   </Text>
                 </View>
                 <Ionicons
                   name={rolloverUnused ? 'checkbox' : 'square-outline'}
                   size={24}
-                  color={rolloverUnused ? theme.colors.primary : theme.colors.textMuted}
+                  color={rolloverUnused ? colors.primary : colors.textMuted}
                 />
               </TouchableOpacity>
 
               {/* Category Allocations */}
-              <Text style={styles.sectionHeader}>Category Sub-Budgets (Optional)</Text>
+              <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>Category Sub-Budgets (Optional)</Text>
               {categories.map((cat) => {
                 const val = categoryBudgets[cat.id] || '';
-                const catColor = cat.color || '#6366f1';
+                const catColor = colors.accent;
                 return (
-                  <View key={cat.id} style={styles.catBudgetRow}>
+                  <View key={cat.id} style={[styles.catBudgetRow, { borderBottomColor: colors.divider }]}>
                     <View style={styles.catInfo}>
-                      <View style={[styles.catIconWrap, { backgroundColor: `${catColor}20` }]}>
+                      <View style={[styles.catIconWrap, { backgroundColor: colors.primaryLight }]}>
                         <Ionicons
                           name={(cat.icon as any) || 'folder'}
                           size={18}
                           color={catColor}
                         />
                       </View>
-                      <Text style={styles.catName} numberOfLines={1}>
+                      <Text style={[styles.catName, { color: colors.text }]} numberOfLines={1}>
                         {cat.name}
                       </Text>
                     </View>
 
-                    <View style={styles.catInputWrap}>
-                      <Text style={styles.catCurrency}>₹</Text>
+                    <View style={[styles.catInputWrap, { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder }]}>
+                      <Text style={[styles.catCurrency, { color: colors.textSecondary }]}>₹</Text>
                       <TextInput
-                        style={styles.catInput}
+                        style={[styles.catInput, { color: colors.text }]}
                         keyboardType="numeric"
                         placeholder="Limit"
-                        placeholderTextColor={theme.colors.textMuted}
+                        placeholderTextColor={colors.textMuted}
                         value={val}
                         onChangeText={(t) => handleCategoryAllocChange(cat.id, t)}
                       />
@@ -230,9 +232,9 @@ export const BudgetPlannerSheet: React.FC<BudgetPlannerSheetProps> = ({
           )}
 
           {/* Footer Save Button */}
-          <View style={styles.footer}>
+          <View style={[styles.footer, { borderTopColor: colors.divider }]}>
             <TouchableOpacity
-              style={[styles.saveBtn, saving && { opacity: 0.7 }]}
+              style={[styles.saveBtn, { backgroundColor: colors.primary }, saving && { opacity: 0.7 }]}
               onPress={handleSave}
               disabled={saving}
             >
@@ -330,7 +332,7 @@ const styles = StyleSheet.create({
   unallocatedPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: '#ecfdf5',
+    backgroundColor: theme.colors.savingsLight,
     paddingVertical: 6,
     paddingHorizontal: 10,
     borderRadius: 8,
@@ -338,15 +340,15 @@ const styles = StyleSheet.create({
     gap: 6,
   },
   unallocatedOver: {
-    backgroundColor: '#fef2f2',
+    backgroundColor: theme.colors.dangerLight,
   },
   unallocatedText: {
     fontSize: 12,
     fontWeight: '600',
-    color: '#065f46',
+    color: theme.colors.success,
   },
   unallocatedTextOver: {
-    color: '#991b1b',
+    color: theme.colors.danger,
   },
   rolloverRow: {
     flexDirection: 'row',

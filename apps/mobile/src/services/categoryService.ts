@@ -1,14 +1,11 @@
 import { fetchFromApi } from './api';
 import { Category, SubCategory } from '@expense-tracker/shared';
-import { syncWidgetCategories } from '../widgets/widgetStorage';
 
 export const categoryService = {
   async getAll(includeArchived = false): Promise<Category[]> {
     let url = '/categories';
     if (includeArchived) url += '?includeArchived=true';
-    const cats = await fetchFromApi<Category[]>(url);
-    syncWidgetCategories(cats).catch(() => {});
-    return cats;
+    return fetchFromApi<Category[]>(url);
   },
 
   async createCategory(data: {

@@ -1,6 +1,6 @@
 {
   "expo": {
-    "name": "FinLedger",
+    "name": "Personal Finance Book",
     "slug": "expense-tracker",
     "version": "1.0.0",
     "orientation": "portrait",
@@ -10,13 +10,13 @@
     "splash": {
       "image": "./assets/icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#1B4332"
+      "backgroundColor": "#F5EFE6"
     },
     "android": {
       "package": "com.manohar.finledger",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#1B4332"
+        "backgroundColor": "#F5EFE6"
       }
     },
     "ios": {
@@ -31,13 +31,13 @@
           "widgets": [
             {
               "name": "QuickAddWidget",
-              "label": "FinLedger Quick Add",
-              "description": "Quickly log expenses or mindful savings from your home screen.",
-              "minWidth": "250dp",
-              "minHeight": "180dp",
-              "targetCellWidth": 4,
-              "targetCellHeight": 3,
-              "resizeMode": "horizontal|vertical",
+              "label": "Quick Add (+)",
+              "description": "Tap + to quickly add an expense, saving, or investment.",
+              "minWidth": "40dp",
+              "minHeight": "40dp",
+              "targetCellWidth": 1,
+              "targetCellHeight": 1,
+              "resizeMode": "none",
               "widgetCategory": "home_screen"
             }
           ]

@@ -1,5 +1,7 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { authService, AuthUser } from '../services/authService';
+import { clearApiCache, getApiBaseUrl, setUnauthorizedHandler } from '../services/api';
+import { flushSyncQueue } from '../services/syncQueue';
 
 interface AuthContextType {
   user: AuthUser | null;
@@ -28,6 +30,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const [token, setToken] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
 
+  const logout = useCallback(async () => {
+    await authService.logout();
+    clearApiCache();
+    setToken(null);
+    setUser(null);
+  }, []);
+
+  useEffect(() => {
+    setUnauthorizedHandler(() => {
+      void logout();
+    });
+    return () => {
+      setUnauthorizedHandler(null);
+    };
+  }, [logout]);
+
   useEffect(() => {
     async function loadAuth() {
       try {
@@ -36,10 +54,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         if (storedToken && storedUser) {
           setToken(storedToken);
           setUser(storedUser);
-          // Silently verify with backend
-          authService.getMe().then((fresh) => {
-            if (fresh) setUser(fresh);
-          }).catch(() => {});
+          // Silently verify with backend; 401 clears stale session
+          authService
+            .getMe()
+            .then((fresh) => {
+              if (fresh) setUser(fresh);
+            })
+            .catch((err) => {
+              if (err?.status === 401) {
+                clearApiCache();
+                setToken(null);
+                setUser(null);
+              }
+            });
         }
       } catch {
       } finally {
@@ -50,21 +77,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const login = async (email: string, password: string) => {
+    clearApiCache();
     const res = await authService.login(email, password);
     setToken(res.token);
     setUser(res.user);
+    void flushSyncQueue(getApiBaseUrl, () => clearApiCache());
   };
 
   const register = async (email: string, password: string) => {
+    clearApiCache();
     const res = await authService.register(email, password);
     setToken(res.token);
     setUser(res.user);
-  };
-
-  const logout = async () => {
-    await authService.logout();
-    setToken(null);
-    setUser(null);
+    void flushSyncQueue(getApiBaseUrl, () => clearApiCache());
   };
 
   const refreshProfile = async () => {

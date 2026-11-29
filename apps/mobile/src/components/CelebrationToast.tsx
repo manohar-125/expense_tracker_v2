@@ -10,6 +10,7 @@ import {
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { theme } from '../theme/colors';
+import { useTheme } from '../context/ThemeContext';
 
 interface CelebrationToastProps {
   visible: boolean;
@@ -26,6 +27,7 @@ export const CelebrationToast: React.FC<CelebrationToastProps> = ({
   title,
   onDismiss,
 }) => {
+  const { colors } = useTheme();
   const scaleAnim = React.useRef(new Animated.Value(0.8)).current;
   const opacityAnim = React.useRef(new Animated.Value(0)).current;
 
@@ -67,28 +69,30 @@ export const CelebrationToast: React.FC<CelebrationToastProps> = ({
           style={[
             styles.card,
             {
+              backgroundColor: colors.card,
+              borderColor: colors.cardBorder,
               transform: [{ scale: scaleAnim }],
               opacity: opacityAnim,
             },
           ]}
         >
           {/* Trophy Icon Badge */}
-          <View style={styles.trophyBadge}>
-            <Ionicons name="trophy" size={36} color="#d97706" />
+          <View style={[styles.trophyBadge, { backgroundColor: colors.primaryLight, borderColor: colors.border }]}>
+            <Ionicons name="trophy" size={36} color={colors.accent} />
           </View>
 
-          <Text style={styles.congratsTitle}>Mindful Win!</Text>
-          <Text style={styles.amountSaved}>
+          <Text style={[styles.congratsTitle, { color: colors.text }]}>Mindful Win!</Text>
+          <Text style={[styles.amountSaved, { color: colors.savingsPrimary }]}>
             +₹{amount.toLocaleString('en-IN')} Saved
           </Text>
 
-          <Text style={styles.reasonText} numberOfLines={2}>
+          <Text style={[styles.reasonText, { color: colors.textSecondary }]} numberOfLines={2}>
             "{title}"
           </Text>
 
-          <View style={styles.statBox}>
-            <Ionicons name="sparkles" size={16} color={theme.colors.savingsPrimary} />
-            <Text style={styles.statBoxText}>
+          <View style={[styles.statBox, { backgroundColor: colors.savingsLight, borderColor: colors.cardBorder }]}>
+            <Ionicons name="sparkles" size={16} color={colors.accent} />
+            <Text style={[styles.statBoxText, { color: colors.text }]}>
               You have kept{' '}
               <Text style={styles.boldText}>
                 ₹{totalSavedThisMonth.toLocaleString('en-IN')}
@@ -98,7 +102,7 @@ export const CelebrationToast: React.FC<CelebrationToastProps> = ({
           </View>
 
           <TouchableOpacity
-            style={styles.continueBtn}
+            style={[styles.continueBtn, { backgroundColor: colors.primary }]}
             onPress={onDismiss}
             activeOpacity={0.8}
           >
@@ -132,17 +136,17 @@ const styles = StyleSheet.create({
     width: 72,
     height: 72,
     borderRadius: 36,
-    backgroundColor: '#fef3c7',
+    backgroundColor: theme.colors.primaryLight,
     alignItems: 'center',
     justifyContent: 'center',
     marginBottom: 16,
     borderWidth: 2,
-    borderColor: '#fde68a',
+    borderColor: theme.colors.border,
   },
   congratsTitle: {
     fontSize: 20,
     fontWeight: '800',
-    color: '#0f172a',
+    color: theme.colors.text,
     marginBottom: 4,
   },
   amountSaved: {
@@ -169,11 +173,11 @@ const styles = StyleSheet.create({
     marginBottom: 20,
     gap: 8,
     borderWidth: 1,
-    borderColor: '#a7f3d0',
+    borderColor: theme.colors.cardBorder,
   },
   statBoxText: {
     fontSize: 12,
-    color: '#065f46',
+    color: theme.colors.text,
     flex: 1,
   },
   boldText: {

@@ -1,6 +1,7 @@
 import { Injectable, UnauthorizedException, BadRequestException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { PrismaService } from '../prisma.service';
+import { CategoriesService } from '../categories/categories.service';
 import * as bcrypt from 'bcryptjs';
 
 @Injectable()
@@ -8,6 +9,7 @@ export class AuthService {
   constructor(
     private prisma: PrismaService,
     private jwtService: JwtService,
+    private categoriesService: CategoriesService,
   ) {}
 
   async register(email: string, password: string) {
@@ -27,6 +29,7 @@ export class AuthService {
       data: { email: normalizedEmail, passwordHash },
       select: { id: true, email: true, createdAt: true },
     });
+    await this.categoriesService.seedDefaultsForUser(user.id);
     const token = this.jwtService.sign({ sub: user.id, email: user.email });
     return { user, token };
   }

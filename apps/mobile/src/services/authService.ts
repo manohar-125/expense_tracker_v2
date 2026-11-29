@@ -59,13 +59,18 @@ export const authService = {
     if (!token) return null;
     try {
       const user = await fetchFromApi<AuthUser>('/auth/me', {
+        skipCache: true,
         headers: {
           Authorization: `Bearer ${token}`,
         },
       });
       await appStorage.setItem(USER_KEY, JSON.stringify(user));
       return user;
-    } catch {
+    } catch (error: any) {
+      if (error?.status === 401) {
+        await this.logout();
+        throw error;
+      }
       return null;
     }
   },

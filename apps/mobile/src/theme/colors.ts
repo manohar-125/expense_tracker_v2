@@ -1,4 +1,4 @@
-// Classical Financial Ledger Palettes
+// Strict 3-Color Classical Book Palettes: Cream + Warm Beige + Espresso Brown
 
 export interface ThemeColors {
   background: string;
@@ -18,13 +18,11 @@ export interface ThemeColors {
   primaryDark: string;
   accent: string;
 
-  // Outflow / Debit (Terracotta Crimson)
   outflow: string;
   outflowLight: string;
   danger: string;
   dangerLight: string;
 
-  // Inflow / Credit / Mindful Saved (Emerald Sage)
   success: string;
   successLight: string;
   savingsPrimary: string;
@@ -33,7 +31,6 @@ export interface ThemeColors {
   savingsGold: string;
   savingsGoldLight: string;
 
-  // Investment Highlight (Antique Brass / Gold)
   gold: string;
   goldLight: string;
   brass: string;
@@ -49,108 +46,98 @@ export interface ThemeColors {
   inputFocusedBorder: string;
 }
 
+// Light Mode: Cream (#F5EFE6) + Warm Beige (#EAE0D0 / #DED0BC) + Espresso Brown (#3E2723 / #6F4E37)
 export const classicalLightTheme: ThemeColors = {
-  // Canvas: Warm Archival Paper / Alabaster
-  background: '#F7F5F0',
-  card: '#FFFFFF',
-  cardElevated: '#FCFAF7',
-  cardBorder: '#DED9CE',
-  border: '#DED9CE',
-  borderLight: '#ECE7DD',
-  divider: '#E5E0D5',
+  background: '#F5EFE6',
+  card: '#FAF7F2',
+  cardElevated: '#EFE7DA',
+  cardBorder: '#DED0BC',
+  border: '#DED0BC',
+  borderLight: '#E8DDD0',
+  divider: '#E6DAC8',
 
-  // Ink Text
-  text: '#1A2230',
-  textSecondary: '#5C6470',
-  textMuted: '#8A92A0',
+  text: '#2C1D17',
+  textSecondary: '#6B5347',
+  textMuted: '#998273',
 
-  // British Racing / Forest Green primary
-  primary: '#1B4332',
-  primaryLight: '#E8EFEA',
-  primaryDark: '#112B20',
-  accent: '#1E3A5F', // Classic Navy
+  primary: '#3E2723',
+  primaryLight: '#EAE0D0',
+  primaryDark: '#2A1A17',
+  accent: '#6F4E37',
 
-  // Terracotta Crimson (Debit)
-  outflow: '#B8332A',
-  outflowLight: '#FBEBEA',
-  danger: '#B8332A',
-  dangerLight: '#FBEBEA',
+  outflow: '#4A2E26',
+  outflowLight: '#EDE2D8',
+  danger: '#4A2E26',
+  dangerLight: '#EDE2D8',
 
-  // Emerald Sage (Credit / Mindful Saved)
-  success: '#1E6F50',
-  successLight: '#E8F3EE',
-  savingsPrimary: '#1E6F50',
-  savingsLight: '#E8F3EE',
-  savingsDark: '#134D37',
-  savingsGold: '#9A6B1E',
-  savingsGoldLight: '#F8F2E6',
+  success: '#6F4E37',
+  successLight: '#EDE3D4',
+  savingsPrimary: '#6F4E37',
+  savingsLight: '#EDE3D4',
+  savingsDark: '#4E342E',
+  savingsGold: '#7A5C48',
+  savingsGoldLight: '#EFE6D8',
 
-  // Antique Brass / Gold & Assets
-  gold: '#9A6B1E',
-  goldLight: '#F8F2E6',
-  brass: '#9A6B1E',
-  stock: '#1E3A5F', // Classic Navy
-  bond: '#5B4078', // Imperial Plum
-  fd: '#1E6F50',    // Sage FD
+  gold: '#6F4E37',
+  goldLight: '#EDE3D4',
+  brass: '#7A5C48',
+  stock: '#3E2723',
+  bond: '#5D4037',
+  fd: '#6F4E37',
 
-  warning: '#C07D18',
-  warningLight: '#FDF6E8',
+  warning: '#7A5C48',
+  warningLight: '#EFE6D8',
 
-  inputBackground: '#FAF8F5',
-  inputBorder: '#DED9CE',
-  inputFocusedBorder: '#1B4332',
+  inputBackground: '#FFFDF9',
+  inputBorder: '#D8C8B4',
+  inputFocusedBorder: '#3E2723',
 };
 
+// Dark Mode: Dark Roast Espresso (#1A1412) + Cocoa (#241C18 / #44342D) + Warm Cream/Beige (#F5EFE6 / #D7C0A8)
 export const classicalDarkTheme: ThemeColors = {
-  // Midnight Study Canvas
-  background: '#121417',
-  card: '#1B1E23',
-  cardElevated: '#24282F',
-  cardBorder: '#2C313A',
-  border: '#2C313A',
-  borderLight: '#23272F',
-  divider: '#2A2F38',
+  background: '#1A1412',
+  card: '#241C18',
+  cardElevated: '#2F241F',
+  cardBorder: '#44342D',
+  border: '#44342D',
+  borderLight: '#382B25',
+  divider: '#382B25',
 
-  // Warm Off-White Text
-  text: '#F2EFE9',
-  textSecondary: '#9BA1AA',
-  textMuted: '#686F7A',
+  text: '#F5EFE6',
+  textSecondary: '#CBB9A8',
+  textMuted: '#948071',
 
-  // Sage Green brand
-  primary: '#34D399',
-  primaryLight: 'rgba(52, 211, 153, 0.15)',
-  primaryDark: '#10B981',
-  accent: '#60A5FA', // Classic Royal Blue
+  primary: '#6F4E37',
+  primaryLight: '#362720',
+  primaryDark: '#5A3E2B',
+  accent: '#D7C0A8',
 
-  // Crimson Outflow
-  outflow: '#F87171',
-  outflowLight: 'rgba(248, 113, 113, 0.15)',
-  danger: '#F87171',
-  dangerLight: 'rgba(248, 113, 113, 0.15)',
+  outflow: '#5D4037',
+  outflowLight: '#362520',
+  danger: '#D7C0A8',
+  dangerLight: '#362520',
 
-  // Emerald Sage Credit
-  success: '#4ADE80',
-  successLight: 'rgba(74, 222, 128, 0.15)',
-  savingsPrimary: '#4ADE80',
-  savingsLight: 'rgba(74, 222, 128, 0.15)',
-  savingsDark: '#22C55E',
-  savingsGold: '#EAB308',
-  savingsGoldLight: 'rgba(234, 179, 8, 0.15)',
+  success: '#CBB9A8',
+  successLight: '#342821',
+  savingsPrimary: '#7A5C48',
+  savingsLight: '#342821',
+  savingsDark: '#5D4037',
+  savingsGold: '#D7C0A8',
+  savingsGoldLight: '#382B23',
 
-  // Brass Gold & Assets
-  gold: '#EAB308',
-  goldLight: 'rgba(234, 179, 8, 0.15)',
-  brass: '#EAB308',
-  stock: '#60A5FA',
-  bond: '#A78BFA',
-  fd: '#4ADE80',
+  gold: '#D7C0A8',
+  goldLight: '#382B23',
+  brass: '#D7C0A8',
+  stock: '#CBB9A8',
+  bond: '#B59E8C',
+  fd: '#D7C0A8',
 
-  warning: '#FBBF24',
-  warningLight: 'rgba(251, 191, 36, 0.15)',
+  warning: '#D7C0A8',
+  warningLight: '#382B23',
 
-  inputBackground: '#16191E',
-  inputBorder: '#2C313A',
-  inputFocusedBorder: '#34D399',
+  inputBackground: '#201815',
+  inputBorder: '#44342D',
+  inputFocusedBorder: '#D7C0A8',
 };
 
 export const theme = {
@@ -175,34 +162,27 @@ export const theme = {
   },
 
   categories: {
-    'Food & Dining': { icon: 'restaurant', color: '#B85D19', bg: '#FAF0E6' },
-    'Food & Meals': { icon: 'restaurant', color: '#B85D19', bg: '#FAF0E6' },
-    'Transport': { icon: 'car-sport', color: '#1E3A5F', bg: '#EBF1F7' },
-    'Travel & Transport': { icon: 'car-sport', color: '#1E3A5F', bg: '#EBF1F7' },
-    'Bills & Utilities': { icon: 'flash', color: '#9A6B1E', bg: '#F8F2E6' },
-    'Utilities': { icon: 'flash', color: '#9A6B1E', bg: '#F8F2E6' },
-    'Shopping': { icon: 'cart', color: '#8C314E', bg: '#F8EBF0' },
-    'Business & Ops': { icon: 'briefcase', color: '#1B4332', bg: '#E8EFEA' },
-    'Office Supplies': { icon: 'briefcase', color: '#1B4332', bg: '#E8EFEA' },
-    'Software & Subscriptions': { icon: 'code-slash', color: '#5B4078', bg: '#F2EEF8' },
-    'Health & Fitness': { icon: 'heart', color: '#1E6F50', bg: '#E8F3EE' },
-    'Default': { icon: 'receipt', color: '#5C6470', bg: '#ECEAE4' },
+    'Food & Dining': { icon: 'restaurant', color: '#4E342E', bg: '#EAE0D0' },
+    'Food & Meals': { icon: 'restaurant', color: '#4E342E', bg: '#EAE0D0' },
+    'Transport': { icon: 'car-sport', color: '#4E342E', bg: '#EAE0D0' },
+    'Travel & Transport': { icon: 'car-sport', color: '#4E342E', bg: '#EAE0D0' },
+    'Bills & Utilities': { icon: 'flash', color: '#4E342E', bg: '#EAE0D0' },
+    'Utilities': { icon: 'flash', color: '#4E342E', bg: '#EAE0D0' },
+    'Shopping': { icon: 'cart', color: '#4E342E', bg: '#EAE0D0' },
+    'Business & Ops': { icon: 'briefcase', color: '#4E342E', bg: '#EAE0D0' },
+    'Office Supplies': { icon: 'briefcase', color: '#4E342E', bg: '#EAE0D0' },
+    'Software & Subscriptions': { icon: 'code-slash', color: '#4E342E', bg: '#EAE0D0' },
+    'Health & Fitness': { icon: 'heart', color: '#4E342E', bg: '#EAE0D0' },
+    'Default': { icon: 'receipt', color: '#4E342E', bg: '#EAE0D0' },
   } as Record<string, { icon: string; color: string; bg: string }>,
 };
 
-export function getCategoryStyle(name?: string, iconOverride?: string, colorOverride?: string) {
-  if (colorOverride) {
-    return {
-      icon: iconOverride || 'folder',
-      color: colorOverride,
-      bg: `${colorOverride}22`,
-    };
-  }
+export function getCategoryStyle(name?: string, iconOverride?: string) {
   if (!name) return theme.categories['Default'];
   for (const [key, value] of Object.entries(theme.categories)) {
     if (name.toLowerCase().includes(key.toLowerCase()) || key.toLowerCase().includes(name.toLowerCase())) {
-      return value;
+      return iconOverride ? { ...value, icon: iconOverride } : value;
     }
   }
-  return theme.categories['Default'];
+  return iconOverride ? { ...theme.categories['Default'], icon: iconOverride } : theme.categories['Default'];
 }

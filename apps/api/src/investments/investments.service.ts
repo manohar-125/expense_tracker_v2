@@ -2,7 +2,6 @@ import { Injectable, NotFoundException, BadRequestException } from '@nestjs/comm
 import { PrismaService } from '../prisma.service';
 
 export interface CreateInvestmentDto {
-  userId?: string;
   assetType: string;
   platformName: string;
   planName: string;
@@ -40,7 +39,7 @@ export class InvestmentsService {
     return d;
   }
 
-  async create(dto: CreateInvestmentDto) {
+  async create(userId: string, dto: CreateInvestmentDto) {
     if (!dto.planName?.trim()) {
       throw new BadRequestException('Plan name is required');
     }
@@ -56,7 +55,7 @@ export class InvestmentsService {
 
     return this.prisma.investment.create({
       data: {
-        userId: dto.userId || null,
+        userId,
         assetType: (dto.assetType || 'STOCK').toUpperCase(),
         platformName: (dto.platformName || 'Direct').trim(),
         planName: dto.planName.trim(),
@@ -88,13 +87,16 @@ export class InvestmentsService {
     return Object.keys(dateFilter).length > 0 ? dateFilter : undefined;
   }
 
-  async findAll(query?: {
-    assetType?: string;
-    startDate?: string;
-    endDate?: string;
-    search?: string;
-  }) {
-    const where: any = {};
+  async findAll(
+    userId: string,
+    query?: {
+      assetType?: string;
+      startDate?: string;
+      endDate?: string;
+      search?: string;
+    },
+  ) {
+    const where: any = { userId };
 
     if (query?.assetType && query.assetType !== 'ALL') {
       where.assetType = query.assetType.toUpperCase();
@@ -118,8 +120,8 @@ export class InvestmentsService {
     });
   }
 
-  async getSummary(query?: { startDate?: string; endDate?: string }) {
-    const where: any = {};
+  async getSummary(userId: string, query?: { startDate?: string; endDate?: string }) {
+    const where: any = { userId };
     const investedDate = this.buildDateRange(query?.startDate, query?.endDate);
     if (investedDate) where.investedDate = investedDate;
 
@@ -193,15 +195,16 @@ export class InvestmentsService {
     };
   }
 
-  async findOne(id: string) {
-    const inv = await this.prisma.investment.findUnique({ where: { id } });
+  async findOne(userId: string, id: string) {
+    const inv = await this.prisma.investment.findFirst({ where: { id, userId } });
     if (!inv) throw new NotFoundException(`Investment ${id} not found`);
     return inv;
   }
 
-  async update(id: string, dto: UpdateInvestmentDto) {
-    await this.findOne(id);
+  async update(userId: string, id: string, dto: UpdateInvestmentDto) {
+    await this.findOne(userId, id);
     const data: any = { ...dto };
+    delete data.userId;
     if (dto.investedAmount !== undefined) data.investedAmount = Number(dto.investedAmount);
     if (dto.currentValue !== undefined) data.currentValue = Number(dto.currentValue);
     if (dto.interestOrRate !== undefined) data.interestOrRate = Number(dto.interestOrRate);
@@ -214,8 +217,8 @@ export class InvestmentsService {
     });
   }
 
-  async remove(id: string) {
-    await this.findOne(id);
+  async remove(userId: string, id: string) {
+    await this.findOne(userId, id);
     return this.prisma.investment.delete({ where: { id } });
   }
 }

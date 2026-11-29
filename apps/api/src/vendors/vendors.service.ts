@@ -5,29 +5,33 @@ import { PrismaService } from '../prisma.service';
 export class VendorsService {
   constructor(private prisma: PrismaService) {}
 
-  async findAll() {
+  async findAll(userId: string) {
     return this.prisma.vendor.findMany({
-      where: { deletedAt: null },
+      where: { userId, deletedAt: null },
       orderBy: { name: 'asc' },
     });
   }
 
-  async findOne(id: string) {
+  async findOne(userId: string, id: string) {
     const vendor = await this.prisma.vendor.findFirst({
-      where: { id, deletedAt: null },
+      where: { id, userId, deletedAt: null },
     });
     if (!vendor) throw new NotFoundException('Vendor not found');
     return vendor;
   }
 
-  async create(data: {
-    name: string;
-    email?: string;
-    phone?: string;
-    address?: string;
-  }) {
+  async create(
+    userId: string,
+    data: {
+      name: string;
+      email?: string;
+      phone?: string;
+      address?: string;
+    },
+  ) {
     return this.prisma.vendor.create({
       data: {
+        userId,
         name: data.name,
         email: data.email,
         phone: data.phone,
@@ -37,6 +41,7 @@ export class VendorsService {
   }
 
   async update(
+    userId: string,
     id: string,
     data: {
       name?: string;
@@ -45,15 +50,15 @@ export class VendorsService {
       address?: string;
     },
   ) {
-    await this.findOne(id);
+    await this.findOne(userId, id);
     return this.prisma.vendor.update({
       where: { id },
       data,
     });
   }
 
-  async remove(id: string) {
-    await this.findOne(id);
+  async remove(userId: string, id: string) {
+    await this.findOne(userId, id);
     return this.prisma.vendor.update({
       where: { id },
       data: { deletedAt: new Date() },

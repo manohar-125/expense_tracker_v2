@@ -1,23 +1,59 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
+import { CategoriesService } from '../categories/categories.service';
 
 @Injectable()
 export class ExpensesService {
-  constructor(private prisma: PrismaService) {}
+  constructor(
+    private prisma: PrismaService,
+    private categoriesService: CategoriesService,
+  ) {}
 
   private roundCurrency(val: number): number {
     return Math.round((val + Number.EPSILON) * 100) / 100;
   }
 
-  async findAll(query?: {
-    month?: string;
-    categoryId?: string;
-    subCategoryId?: string;
-    vendorId?: string;
-    paymentMethod?: string;
-    search?: string;
-  }) {
-    const where: any = { deletedAt: null };
+  private async validateOwnership(
+    userId: string,
+    refs: { categoryId?: string; subCategoryId?: string | null; vendorId?: string | null },
+  ) {
+    if (refs.categoryId) {
+      const cat = await this.prisma.category.findFirst({
+        where: { id: refs.categoryId, userId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!cat) throw new BadRequestException('Invalid category');
+    }
+    if (refs.subCategoryId) {
+      const sub = await this.prisma.subCategory.findFirst({
+        where: { id: refs.subCategoryId, userId, deletedAt: null },
+        select: { id: true, categoryId: true },
+      });
+      if (!sub || (refs.categoryId && sub.categoryId !== refs.categoryId)) {
+        throw new BadRequestException('Invalid sub-category');
+      }
+    }
+    if (refs.vendorId) {
+      const vendor = await this.prisma.vendor.findFirst({
+        where: { id: refs.vendorId, userId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!vendor) throw new BadRequestException('Invalid vendor');
+    }
+  }
+
+  async findAll(
+    userId: string,
+    query?: {
+      month?: string;
+      categoryId?: string;
+      subCategoryId?: string;
+      vendorId?: string;
+      paymentMethod?: string;
+      search?: string;
+    },
+  ) {
+    const where: any = { userId, deletedAt: null };
 
     if (query?.month) where.expenseDate = { startsWith: query.month };
     if (query?.categoryId) where.categoryId = query.categoryId;
@@ -52,9 +88,9 @@ export class ExpensesService {
     }));
   }
 
-  async findOne(id: string) {
+  async findOne(userId: string, id: string) {
     const expense = await this.prisma.expense.findFirst({
-      where: { id, deletedAt: null },
+      where: { id, userId, deletedAt: null },
       include: {
         category: { select: { id: true, name: true, icon: true, color: true } },
         subCategory: { select: { id: true, name: true, icon: true, color: true } },
@@ -72,30 +108,40 @@ export class ExpensesService {
     };
   }
 
-  async create(data: {
-    expenseDate: string;
-    categoryId: string;
-    subCategoryId?: string;
-    amount: number;
-    description?: string;
-    vendorId?: string;
-    paymentMethod: string;
-    paymentStatus?: string;
-    billNumber?: string;
-    notes?: string;
-  }) {
+  async create(
+    userId: string,
+    data: {
+      expenseDate: string;
+      categoryId: string;
+      subCategoryId?: string;
+      amount: number;
+      description?: string;
+      vendorId?: string;
+      paymentMethod: string;
+      paymentStatus?: string;
+      billNumber?: string;
+      notes?: string;
+    },
+  ) {
+    await this.validateOwnership(userId, {
+      categoryId: data.categoryId,
+      subCategoryId: data.subCategoryId,
+      vendorId: data.vendorId,
+    });
+
     const cleanAmount = this.roundCurrency(Number(data.amount) || 0);
 
     let subCategoryId = data.subCategoryId;
     if (!subCategoryId) {
       const generalSub = await this.prisma.subCategory.findFirst({
-        where: { categoryId: data.categoryId, name: 'General', deletedAt: null },
+        where: { userId, categoryId: data.categoryId, name: 'General', deletedAt: null },
       });
       if (generalSub) subCategoryId = generalSub.id;
     }
 
     return this.prisma.expense.create({
       data: {
+        userId,
         expenseDate: data.expenseDate,
         categoryId: data.categoryId,
         subCategoryId,
@@ -115,6 +161,7 @@ export class ExpensesService {
   }
 
   async update(
+    userId: string,
     id: string,
     data: {
       expenseDate?: string;
@@ -129,7 +176,13 @@ export class ExpensesService {
       notes?: string;
     },
   ) {
-    await this.findOne(id);
+    const existing = await this.findOne(userId, id);
+    await this.validateOwnership(userId, {
+      categoryId: data.categoryId || existing.categoryId,
+      subCategoryId: data.subCategoryId,
+      vendorId: data.vendorId,
+    });
+
     const updateData: any = { ...data };
     if (data.amount !== undefined) {
       updateData.amount = this.roundCurrency(Number(data.amount) || 0);
@@ -145,15 +198,15 @@ export class ExpensesService {
     });
   }
 
-  async remove(id: string) {
-    await this.findOne(id);
+  async remove(userId: string, id: string) {
+    await this.findOne(userId, id);
     return this.prisma.expense.update({
       where: { id },
       data: { deletedAt: new Date() },
     });
   }
 
-  async getSummary(month?: string) {
+  async getSummary(userId: string, month?: string) {
     const selectedMonth = month || new Date().toISOString().slice(0, 7);
     const [yearStr, monthStr] = selectedMonth.split('-');
     const y = parseInt(yearStr, 10);
@@ -163,7 +216,7 @@ export class ExpensesService {
 
     const [expenses, categories, subCategories, monthlyBudgetRecord, savingsEntries] = await Promise.all([
       this.prisma.expense.findMany({
-        where: { deletedAt: null, expenseDate: { startsWith: selectedMonth } },
+        where: { userId, deletedAt: null, expenseDate: { startsWith: selectedMonth } },
         orderBy: { expenseDate: 'asc' },
         include: {
           category: { select: { id: true, name: true, icon: true, color: true, monthlyBudgetLimit: true } },
@@ -171,16 +224,16 @@ export class ExpensesService {
         },
       }),
       this.prisma.category.findMany({
-        where: { deletedAt: null, isArchived: false },
+        where: { userId, deletedAt: null, isArchived: false },
       }),
       this.prisma.subCategory.findMany({
-        where: { deletedAt: null, isArchived: false },
+        where: { userId, deletedAt: null, isArchived: false },
       }),
       this.prisma.monthlyBudget.findUnique({
-        where: { month: selectedMonth },
+        where: { userId_month: { userId, month: selectedMonth } },
       }),
       this.prisma.savedEntry.findMany({
-        where: { savedAt: { gte: startDate, lte: endDate } },
+        where: { userId, savedAt: { gte: startDate, lte: endDate } },
         orderBy: { savedAt: 'desc' },
         include: {
           category: { select: { id: true, name: true, icon: true, color: true } },
@@ -347,8 +400,10 @@ export class ExpensesService {
     };
   }
 
-  async parseRawText(text: string) {
+  async parseRawText(userId: string, text: string) {
     if (!text || !text.trim()) return null;
+
+    await this.categoriesService.ensureUserHasCategories(userId);
 
     const cleanText = text.trim();
     let amount: number | null = null;
@@ -376,8 +431,8 @@ export class ExpensesService {
     if (refMatch?.[1]) billNumber = refMatch[1].trim();
 
     const categories = await this.prisma.category.findMany({
-      where: { deletedAt: null, isArchived: false },
-      include: { subCategories: { where: { deletedAt: null, isArchived: false } } },
+      where: { userId, deletedAt: null, isArchived: false },
+      include: { subCategories: { where: { userId, deletedAt: null, isArchived: false } } },
     });
 
     const lower = cleanText.toLowerCase();
@@ -481,8 +536,8 @@ export class ExpensesService {
     };
   }
 
-  async exportCsv(month?: string) {
-    const expenses = await this.findAll({ month });
+  async exportCsv(userId: string, month?: string) {
+    const expenses = await this.findAll(userId, { month });
     const headers = [
       'ID',
       'Date',

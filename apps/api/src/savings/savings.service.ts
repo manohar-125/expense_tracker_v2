@@ -1,23 +1,51 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 
 @Injectable()
 export class SavingsService {
   constructor(private prisma: PrismaService) {}
 
-  async create(data: {
-    amount: number;
-    title: string;
-    temptationSource?: string;
-    categoryId: string;
-    subCategoryId?: string;
-    savedAt?: string;
-    notes?: string;
-  }) {
+  private async validateCategoryOwnership(
+    userId: string,
+    categoryId?: string,
+    subCategoryId?: string | null,
+  ) {
+    if (categoryId) {
+      const cat = await this.prisma.category.findFirst({
+        where: { id: categoryId, userId, deletedAt: null },
+        select: { id: true },
+      });
+      if (!cat) throw new BadRequestException('Invalid category');
+    }
+    if (subCategoryId) {
+      const sub = await this.prisma.subCategory.findFirst({
+        where: { id: subCategoryId, userId, deletedAt: null },
+        select: { id: true, categoryId: true },
+      });
+      if (!sub || (categoryId && sub.categoryId !== categoryId)) {
+        throw new BadRequestException('Invalid sub-category');
+      }
+    }
+  }
+
+  async create(
+    userId: string,
+    data: {
+      amount: number;
+      title: string;
+      temptationSource?: string;
+      categoryId: string;
+      subCategoryId?: string;
+      savedAt?: string;
+      notes?: string;
+    },
+  ) {
+    await this.validateCategoryOwnership(userId, data.categoryId, data.subCategoryId);
     const savedDate = data.savedAt ? new Date(data.savedAt) : new Date();
 
     return this.prisma.savedEntry.create({
       data: {
+        userId,
         amount: Math.round(data.amount * 100) / 100,
         title: data.title,
         temptationSource: data.temptationSource || 'Impulse Resisted',
@@ -33,8 +61,8 @@ export class SavingsService {
     });
   }
 
-  async findAll(month?: string) {
-    let where: any = {};
+  async findAll(userId: string, month?: string) {
+    const where: any = { userId };
 
     if (month) {
       const [yearStr, monthStr] = month.split('-');
@@ -59,9 +87,9 @@ export class SavingsService {
     });
   }
 
-  async findOne(id: string) {
-    const entry = await this.prisma.savedEntry.findUnique({
-      where: { id },
+  async findOne(userId: string, id: string) {
+    const entry = await this.prisma.savedEntry.findFirst({
+      where: { id, userId },
       include: {
         category: { select: { id: true, name: true, icon: true, color: true } },
         subCategory: { select: { id: true, name: true } },
@@ -72,6 +100,7 @@ export class SavingsService {
   }
 
   async update(
+    userId: string,
     id: string,
     data: {
       amount?: number;
@@ -83,7 +112,12 @@ export class SavingsService {
       notes?: string;
     },
   ) {
-    await this.findOne(id);
+    const existing = await this.findOne(userId, id);
+    await this.validateCategoryOwnership(
+      userId,
+      data.categoryId || existing.categoryId,
+      data.subCategoryId,
+    );
     const updateData: any = { ...data };
     if (data.amount !== undefined) {
       updateData.amount = Math.round(data.amount * 100) / 100;
@@ -102,15 +136,15 @@ export class SavingsService {
     });
   }
 
-  async remove(id: string) {
-    await this.findOne(id);
+  async remove(userId: string, id: string) {
+    await this.findOne(userId, id);
     return this.prisma.savedEntry.delete({
       where: { id },
     });
   }
 
-  async getStats(month?: string) {
-    const entries = await this.findAll(month);
+  async getStats(userId: string, month?: string) {
+    const entries = await this.findAll(userId, month);
     const totalSaved = entries.reduce((sum, e) => sum + e.amount, 0);
 
     // Group by temptation source

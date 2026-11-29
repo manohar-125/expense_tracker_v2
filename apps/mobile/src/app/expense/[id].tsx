@@ -4,19 +4,29 @@ import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { CategoryIcon } from '../../components/CategoryIcon';
+import { SignInPromptCard } from '../../components/SignInPromptCard';
 import { theme } from '../../theme/colors';
+import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
 import { expenseService, ExpenseItem } from '../../features/expenses/expenseService';
 
 export default function ExpenseDetailScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
+  const { colors } = useTheme();
   const [expense, setExpense] = useState<ExpenseItem | null>(null);
 
   useEffect(() => {
+    if (authLoading) return;
+    if (!isAuthenticated || !user?.id) {
+      setExpense(null);
+      return;
+    }
     if (id) {
       expenseService.getById(id).then(setExpense).catch(console.error);
     }
-  }, [id]);
+  }, [id, authLoading, isAuthenticated, user?.id]);
 
   const handleDelete = () => {
     try {
@@ -41,10 +51,18 @@ export default function ExpenseDetailScreen() {
     ]);
   };
 
+  if (!authLoading && !isAuthenticated) {
+    return (
+      <View style={[styles.center, { backgroundColor: colors.background, padding: 16 }]}>
+        <SignInPromptCard />
+      </View>
+    );
+  }
+
   if (!expense) {
     return (
-      <View style={styles.center}>
-        <Text style={styles.loading}>Loading expense details...</Text>
+      <View style={[styles.center, { backgroundColor: colors.background }]}>
+        <Text style={[styles.loading, { color: colors.textMuted }]}>Loading expense details...</Text>
       </View>
     );
   }
@@ -52,24 +70,24 @@ export default function ExpenseDetailScreen() {
   const finalTotal = expense.amount;
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={styles.content}>
-      <View style={styles.heroCard}>
+    <ScrollView style={[styles.container, { backgroundColor: colors.background }]} contentContainerStyle={styles.content}>
+      <View style={[styles.heroCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <CategoryIcon categoryName={expense.categoryName} size={48} />
         <Text
-          style={styles.amount}
+          style={[styles.amount, { color: colors.text }]}
           numberOfLines={1}
           adjustsFontSizeToFit
           minimumFontScale={0.7}
         >
           ₹{finalTotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}
         </Text>
-        <Text style={styles.description} numberOfLines={2}>
+        <Text style={[styles.description, { color: colors.textSecondary }]} numberOfLines={2}>
           {expense.description || expense.categoryName}
         </Text>
-        <Text style={styles.idLabel}>{expense.expenseDate}</Text>
+        <Text style={[styles.idLabel, { color: colors.textMuted }]}>{expense.expenseDate}</Text>
       </View>
 
-      <View style={styles.detailsCard}>
+      <View style={[styles.detailsCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <DetailRow icon="calendar-outline" label="Date" value={expense.expenseDate} />
         <DetailRow icon="folder-outline" label="Category" value={expense.categoryName || expense.categoryId} />
         {Boolean(expense.subCategoryName) ? (
@@ -91,7 +109,7 @@ export default function ExpenseDetailScreen() {
 
       <View style={styles.actionRow}>
         <TouchableOpacity
-          style={styles.editButton}
+          style={[styles.editButton, { backgroundColor: colors.primary }]}
           onPress={() => {
             try {
               Haptics.selectionAsync();
@@ -104,9 +122,13 @@ export default function ExpenseDetailScreen() {
           <Text style={styles.editButtonText}>Edit</Text>
         </TouchableOpacity>
 
-        <TouchableOpacity style={styles.deleteButton} onPress={handleDelete} activeOpacity={0.8}>
-          <Ionicons name="trash-outline" size={18} color={theme.colors.outflow} />
-          <Text style={styles.deleteButtonText}>Delete</Text>
+        <TouchableOpacity
+          style={[styles.deleteButton, { backgroundColor: colors.dangerLight, borderColor: colors.border }]}
+          onPress={handleDelete}
+          activeOpacity={0.8}
+        >
+          <Ionicons name="trash-outline" size={18} color={colors.outflow} />
+          <Text style={[styles.deleteButtonText, { color: colors.outflow }]}>Delete</Text>
         </TouchableOpacity>
       </View>
     </ScrollView>
@@ -114,15 +136,16 @@ export default function ExpenseDetailScreen() {
 }
 
 function DetailRow({ icon, label, value }: { icon: string; label: string; value: string }) {
+  const { colors } = useTheme();
   return (
-    <View style={styles.detailRow}>
+    <View style={[styles.detailRow, { borderBottomColor: colors.divider }]}>
       <View style={styles.detailLeft}>
-        <Ionicons name={icon as any} size={16} color={theme.colors.textSecondary} />
-        <Text style={styles.detailLabel} numberOfLines={1}>
+        <Ionicons name={icon as any} size={16} color={colors.textSecondary} />
+        <Text style={[styles.detailLabel, { color: colors.textSecondary }]} numberOfLines={1}>
           {label}
         </Text>
       </View>
-      <Text style={styles.detailValue} numberOfLines={1} ellipsizeMode="tail">
+      <Text style={[styles.detailValue, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">
         {value}
       </Text>
     </View>
@@ -232,9 +255,9 @@ const styles = StyleSheet.create({
   deleteButton: {
     flex: 1,
     flexDirection: 'row',
-    backgroundColor: 'rgba(255, 87, 87, 0.12)',
+    backgroundColor: theme.colors.dangerLight,
     borderWidth: 1,
-    borderColor: 'rgba(255, 87, 87, 0.25)',
+    borderColor: theme.colors.border,
     paddingVertical: 14,
     borderRadius: theme.radius.md,
     alignItems: 'center',

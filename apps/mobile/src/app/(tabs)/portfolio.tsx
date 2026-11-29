@@ -17,6 +17,8 @@ import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useTheme } from '../../context/ThemeContext';
+import { useAuth } from '../../context/AuthContext';
+import { SignInPromptCard } from '../../components/SignInPromptCard';
 import { investmentService } from '../../services/investmentService';
 import { Investment, InvestmentSummary, AssetType } from '@expense-tracker/shared';
 
@@ -52,6 +54,7 @@ function formatHoldingPeriod(dateStr: string | Date): string {
 export default function PortfolioScreen() {
   const router = useRouter();
   const { colors, isDark } = useTheme();
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -92,6 +95,13 @@ export default function PortfolioScreen() {
   }, [selectedDateFilter, customStartDate, customEndDate]);
 
   const loadData = useCallback(async () => {
+    if (authLoading) return;
+    if (!isAuthenticated || !user?.id) {
+      setInvestments([]);
+      setSummary(null);
+      setLoading(false);
+      return;
+    }
     try {
       const dateRange = calculateDateRange();
       const [listData, summaryData] = await Promise.all([
@@ -110,7 +120,7 @@ export default function PortfolioScreen() {
     } finally {
       setLoading(false);
     }
-  }, [selectedAssetType, calculateDateRange, search]);
+  }, [selectedAssetType, calculateDateRange, search, authLoading, isAuthenticated, user?.id]);
 
   useFocusEffect(
     useCallback(() => {
@@ -395,18 +405,25 @@ export default function PortfolioScreen() {
         windowSize={5}
         removeClippedSubviews={Platform.OS === 'android'}
         ListEmptyComponent={
-          <View style={styles.emptyContainer}>
-            <Ionicons name="bar-chart-outline" size={38} color={colors.textMuted} />
-            <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-              No investments found in this filter.
-            </Text>
-            <TouchableOpacity
-              style={[styles.emptyBtn, { backgroundColor: colors.primary }]}
-              onPress={() => router.push('/(tabs)/add')}
-            >
-              <Text style={styles.emptyBtnText}>+ Record First Asset</Text>
-            </TouchableOpacity>
-          </View>
+          !authLoading && !isAuthenticated ? (
+            <SignInPromptCard
+              title="Portfolio Locked"
+              subtitle="Sign in from Settings to track your personal gold, stocks, bonds, and FDs."
+            />
+          ) : (
+            <View style={styles.emptyContainer}>
+              <Ionicons name="bar-chart-outline" size={38} color={colors.textMuted} />
+              <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+                No investments found in this filter.
+              </Text>
+              <TouchableOpacity
+                style={[styles.emptyBtn, { backgroundColor: colors.primary }]}
+                onPress={() => router.push('/(tabs)/add')}
+              >
+                <Text style={styles.emptyBtnText}>+ Record First Asset</Text>
+              </TouchableOpacity>
+            </View>
+          )
         }
         renderItem={({ item }: { item: Investment }) => {
           const invVal = item.investedAmount || 0;
@@ -428,10 +445,10 @@ export default function PortfolioScreen() {
                 <View
                   style={[
                     styles.assetBadgeBox,
-                    { backgroundColor: isDark ? '#24282F' : colors.cardElevated, borderColor: colors.borderLight },
+                    { backgroundColor: colors.cardElevated, borderColor: colors.borderLight },
                   ]}
                 >
-                  <Ionicons name={iconConf.icon} size={18} color={colors.primary} />
+                  <Ionicons name={iconConf.icon} size={18} color={colors.accent} />
                 </View>
 
                 <View style={styles.rowInfo}>

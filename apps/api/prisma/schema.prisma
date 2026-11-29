@@ -8,15 +8,24 @@ datasource db {
 }
 
 model User {
-  id           String   @id @default(uuid())
-  email        String   @unique
-  passwordHash String
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
+  id              String           @id @default(uuid())
+  email           String           @unique
+  passwordHash    String
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+  categories      Category[]
+  subCategories   SubCategory[]
+  vendors         Vendor[]
+  expenses        Expense[]
+  savedEntries    SavedEntry[]
+  monthlyBudgets  MonthlyBudget[]
+  categoryBudgets CategoryBudget[]
+  investments     Investment[]
 }
 
 model Category {
   id                 String           @id @default(uuid())
+  userId             String
   name               String
   icon               String?
   color              String?
@@ -26,17 +35,20 @@ model Category {
   createdAt          DateTime         @default(now())
   updatedAt          DateTime         @updatedAt
   deletedAt          DateTime?
+  user               User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   subCategories      SubCategory[]
   expenses           Expense[]
   savedEntries       SavedEntry[]
   categoryBudgets    CategoryBudget[]
 
+  @@index([userId])
   @@index([deletedAt])
   @@index([isArchived])
 }
 
 model SubCategory {
   id           String       @id @default(uuid())
+  userId       String
   categoryId   String
   name         String
   icon         String?
@@ -46,10 +58,12 @@ model SubCategory {
   createdAt    DateTime     @default(now())
   updatedAt    DateTime     @updatedAt
   deletedAt    DateTime?
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   category     Category     @relation(fields: [categoryId], references: [id], onDelete: Cascade)
   expenses     Expense[]
   savedEntries SavedEntry[]
 
+  @@index([userId])
   @@index([categoryId])
   @@index([deletedAt])
   @@index([isArchived])
@@ -57,6 +71,7 @@ model SubCategory {
 
 model Vendor {
   id        String    @id @default(uuid())
+  userId    String
   name      String
   email     String?
   phone     String?
@@ -64,13 +79,16 @@ model Vendor {
   createdAt DateTime  @default(now())
   updatedAt DateTime  @updatedAt
   deletedAt DateTime?
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
   expenses  Expense[]
 
+  @@index([userId])
   @@index([deletedAt])
 }
 
 model Expense {
   id            String       @id @default(uuid())
+  userId        String
   expenseDate   String
   categoryId    String
   subCategoryId String?
@@ -84,10 +102,12 @@ model Expense {
   createdAt     DateTime     @default(now())
   updatedAt     DateTime     @updatedAt
   deletedAt     DateTime?
+  user          User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   category      Category     @relation(fields: [categoryId], references: [id])
   subCategory   SubCategory? @relation(fields: [subCategoryId], references: [id])
   vendor        Vendor?      @relation(fields: [vendorId], references: [id])
 
+  @@index([userId])
   @@index([expenseDate])
   @@index([categoryId])
   @@index([subCategoryId])
@@ -97,6 +117,7 @@ model Expense {
 
 model SavedEntry {
   id               String       @id @default(uuid())
+  userId           String
   amount           Float
   title            String
   temptationSource String?
@@ -106,9 +127,11 @@ model SavedEntry {
   notes            String?
   createdAt        DateTime     @default(now())
   updatedAt        DateTime     @updatedAt
+  user             User         @relation(fields: [userId], references: [id], onDelete: Cascade)
   category         Category     @relation(fields: [categoryId], references: [id])
   subCategory      SubCategory? @relation(fields: [subCategoryId], references: [id])
 
+  @@index([userId])
   @@index([savedAt])
   @@index([categoryId])
   @@index([subCategoryId])
@@ -116,34 +139,43 @@ model SavedEntry {
 
 model MonthlyBudget {
   id              String           @id @default(uuid())
-  month           String           @unique
+  userId          String
+  month           String
   totalBudget     Float
   rolloverUnused  Boolean          @default(false)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   categoryBudgets CategoryBudget[]
   createdAt       DateTime         @default(now())
   updatedAt       DateTime         @updatedAt
 
+  @@unique([userId, month])
+  @@index([userId])
   @@index([month])
 }
 
 model CategoryBudget {
-  id              String         @id @default(uuid())
+  id              String        @id @default(uuid())
+  userId          String
+  monthlyBudgetId String
   month           String
   categoryId      String
   allocatedAmount Float
-  monthlyBudget   MonthlyBudget? @relation(fields: [month], references: [month], onDelete: Cascade)
-  category        Category       @relation(fields: [categoryId], references: [id], onDelete: Cascade)
-  createdAt       DateTime       @default(now())
-  updatedAt       DateTime       @updatedAt
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  monthlyBudget   MonthlyBudget @relation(fields: [monthlyBudgetId], references: [id], onDelete: Cascade)
+  category        Category      @relation(fields: [categoryId], references: [id], onDelete: Cascade)
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
 
-  @@unique([month, categoryId])
+  @@unique([userId, month, categoryId])
+  @@index([userId])
+  @@index([monthlyBudgetId])
   @@index([month])
   @@index([categoryId])
 }
 
 model Investment {
   id             String    @id @default(uuid())
-  userId         String?
+  userId         String
   assetType      String    // "GOLD" | "STOCK" | "BOND" | "FD"
   platformName   String
   planName       String
@@ -156,6 +188,7 @@ model Investment {
   notes          String?
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt
+  user           User      @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([assetType])
   @@index([investedDate])

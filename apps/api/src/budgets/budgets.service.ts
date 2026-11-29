@@ -1,4 +1,4 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 
 @Injectable()
@@ -13,12 +13,12 @@ export class BudgetsService {
     return `${prevY}-${prevM}`;
   }
 
-  async getBudget(month?: string) {
+  async getBudget(userId: string, month?: string) {
     const selectedMonth = month || new Date().toISOString().slice(0, 7);
 
     // 1. Check if budget already exists for this month
     let budget = await this.prisma.monthlyBudget.findUnique({
-      where: { month: selectedMonth },
+      where: { userId_month: { userId, month: selectedMonth } },
       include: {
         categoryBudgets: {
           include: {
@@ -36,7 +36,7 @@ export class BudgetsService {
     if (!budget) {
       const prevMonth = this.getPreviousMonth(selectedMonth);
       const prevBudget = await this.prisma.monthlyBudget.findUnique({
-        where: { month: prevMonth },
+        where: { userId_month: { userId, month: prevMonth } },
         include: {
           categoryBudgets: {
             include: {
@@ -51,6 +51,7 @@ export class BudgetsService {
       if (prevBudget) {
         budget = {
           id: '',
+          userId,
           month: selectedMonth,
           totalBudget: prevBudget.totalBudget,
           rolloverUnused: prevBudget.rolloverUnused,
@@ -69,15 +70,17 @@ export class BudgetsService {
     if (!budget) {
       const defaultTotal = 50000;
 
-      // Get category default limits
+      // Get user's category default limits
       const categories = await this.prisma.category.findMany({
-        where: { deletedAt: null, isArchived: false },
+        where: { userId, deletedAt: null, isArchived: false },
       });
 
       const initialCatBudgets = categories
         .filter((c) => c.monthlyBudgetLimit && c.monthlyBudgetLimit > 0)
         .map((c) => ({
           id: '',
+          userId,
+          monthlyBudgetId: '',
           month: selectedMonth,
           categoryId: c.id,
           allocatedAmount: c.monthlyBudgetLimit || 0,
@@ -88,6 +91,7 @@ export class BudgetsService {
 
       budget = {
         id: '',
+        userId,
         month: selectedMonth,
         totalBudget: defaultTotal,
         rolloverUnused: false,
@@ -101,6 +105,7 @@ export class BudgetsService {
     // Calculate actual expenses for this month to provide real-time budget utilization
     const expenses = await this.prisma.expense.findMany({
       where: {
+        userId,
         deletedAt: null,
         expenseDate: { startsWith: selectedMonth },
       },
@@ -143,42 +148,55 @@ export class BudgetsService {
     };
   }
 
-  async upsertBudget(data: {
-    month: string;
-    totalBudget: number;
-    rolloverUnused?: boolean;
-    categoryBudgets?: { categoryId: string; allocatedAmount: number }[];
-  }) {
+  async upsertBudget(
+    userId: string,
+    data: {
+      month: string;
+      totalBudget: number;
+      rolloverUnused?: boolean;
+      categoryBudgets?: { categoryId: string; allocatedAmount: number }[];
+    },
+  ) {
     const { month, totalBudget, rolloverUnused = false, categoryBudgets = [] } = data;
 
-    // 1. Upsert MonthlyBudget
-    await this.prisma.monthlyBudget.upsert({
-      where: { month },
-      update: { totalBudget, rolloverUnused },
-      create: { month, totalBudget, rolloverUnused },
-    });
-
-    // 2. Update CategoryBudgets
-    // Delete existing for this month
-    await this.prisma.categoryBudget.deleteMany({
-      where: { month },
-    });
-
-    // Insert new category budgets
-    if (categoryBudgets.length > 0) {
-      for (const cb of categoryBudgets) {
-        if (cb.allocatedAmount > 0) {
-          await this.prisma.categoryBudget.create({
-            data: {
-              month,
-              categoryId: cb.categoryId,
-              allocatedAmount: cb.allocatedAmount,
-            },
-          });
-        }
+    const positiveAllocations = categoryBudgets.filter((cb) => cb.allocatedAmount > 0);
+    if (positiveAllocations.length > 0) {
+      const categoryIds = positiveAllocations.map((cb) => cb.categoryId);
+      const ownedCategories = await this.prisma.category.findMany({
+        where: { userId, id: { in: categoryIds }, deletedAt: null },
+        select: { id: true },
+      });
+      if (ownedCategories.length !== new Set(categoryIds).size) {
+        throw new BadRequestException('One or more categories do not belong to the user');
       }
     }
 
-    return this.getBudget(month);
+    // 1. Upsert MonthlyBudget for user
+    const savedBudget = await this.prisma.monthlyBudget.upsert({
+      where: { userId_month: { userId, month } },
+      update: { totalBudget, rolloverUnused },
+      create: { userId, month, totalBudget, rolloverUnused },
+    });
+
+    // 2. Update CategoryBudgets for user & month
+    await this.prisma.categoryBudget.deleteMany({
+      where: { userId, month },
+    });
+
+    if (positiveAllocations.length > 0) {
+      for (const cb of positiveAllocations) {
+        await this.prisma.categoryBudget.create({
+          data: {
+            userId,
+            monthlyBudgetId: savedBudget.id,
+            month,
+            categoryId: cb.categoryId,
+            allocatedAmount: cb.allocatedAmount,
+          },
+        });
+      }
+    }
+
+    return this.getBudget(userId, month);
   }
 }

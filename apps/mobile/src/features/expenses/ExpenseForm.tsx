@@ -16,8 +16,10 @@ import { Category } from '@expense-tracker/shared';
 import { fetchFromApi } from '../../services/api';
 import { categoryService } from '../../services/categoryService';
 import { theme } from '../../theme/colors';
+import { useTheme } from '../../context/ThemeContext';
 import { ExpenseItem, expenseService } from './expenseService';
 import { HierarchicalCategoryPicker } from '../../components/HierarchicalCategoryPicker';
+import { useAuth } from '../../context/AuthContext';
 
 interface Vendor {
   id: string;
@@ -35,6 +37,8 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
   onSubmit,
   submitLabel = 'Save Expense',
 }) => {
+  const { user, isAuthenticated } = useAuth();
+  const { colors } = useTheme();
   const [categories, setCategories] = useState<Category[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
 
@@ -70,6 +74,10 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
   const [parsing, setParsing] = useState(false);
 
   const loadCategories = () => {
+    if (!isAuthenticated || !user?.id) {
+      setCategories([]);
+      return;
+    }
     categoryService
       .getAll()
       .then((cats) => {
@@ -86,11 +94,18 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
   };
 
   useEffect(() => {
+    if (!isAuthenticated || !user?.id) {
+      setCategories([]);
+      setVendors([]);
+      setCategoryId('');
+      setSubCategoryId('');
+      return;
+    }
     loadCategories();
     fetchFromApi<Vendor[]>('/vendors')
       .then((vens) => setVendors(vens))
       .catch(() => { });
-  }, []);
+  }, [isAuthenticated, user?.id]);
 
   const activeCategory = categories.find((c) => c.id === categoryId);
 
@@ -110,6 +125,10 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
 
   // Smart Paste Handler
   const handleParseText = async () => {
+    if (!isAuthenticated) {
+      Alert.alert('Sign In Required', 'Please sign in from the Settings tab first.');
+      return;
+    }
     if (!rawText.trim()) {
       Alert.alert('Empty Message', 'Paste your bank SMS or UPI transaction alert.');
       return;
@@ -150,6 +169,10 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
   };
 
   const handleSubmit = async () => {
+    if (!isAuthenticated) {
+      await onSubmit({});
+      return;
+    }
     if (finalTotal <= 0) {
       Alert.alert('Required Field', 'Please enter a valid amount.');
       return;
@@ -190,7 +213,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
   const yesterdayStr = yesterday.toISOString().slice(0, 10);
 
   return (
-    <View style={styles.outerContainer}>
+    <View style={[styles.outerContainer, { backgroundColor: colors.background }]}>
       <ScrollView
         style={styles.scroll}
         contentContainerStyle={styles.scrollContent}
@@ -198,30 +221,31 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
       >
         {/* Top Header Row with Smart Paste Action */}
         <View style={styles.topActionRow}>
-          <Text style={styles.sectionHeading}>Quick Expense Log</Text>
+          <Text style={[styles.sectionHeading, { color: colors.textSecondary }]}>Quick Expense Log</Text>
           <TouchableOpacity
-            style={styles.magicPill}
+            style={[styles.magicPill, { backgroundColor: colors.primaryLight, borderColor: colors.border }]}
             onPress={() => setPasteModalOpen(true)}
             activeOpacity={0.8}
           >
-            <Ionicons name="sparkles" size={14} color="#F59E0B" />
-            <Text style={styles.magicPillText}>Paste SMS</Text>
+            <Ionicons name="sparkles" size={14} color={colors.accent} />
+            <Text style={[styles.magicPillText, { color: colors.accent }]}>Paste SMS</Text>
           </TouchableOpacity>
         </View>
 
         {/* 3-SECOND MODE: Hero Borderless Amount Input */}
-        <View style={styles.heroAmountCard}>
-          <Text style={styles.heroLabel}>ENTER AMOUNT</Text>
+        <View style={[styles.heroAmountCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+          <Text style={[styles.heroLabel, { color: colors.textMuted }]}>ENTER AMOUNT</Text>
           <View style={styles.heroInputRow}>
-            <Text style={styles.heroCurrencySymbol}>₹</Text>
+            <Text style={[styles.heroCurrencySymbol, { color: colors.textSecondary }]}>₹</Text>
             <TextInput
               style={[
                 styles.heroInput,
+                { color: colors.text },
                 amountStr.length > 8 && { fontSize: 26 },
                 amountStr.length > 6 && amountStr.length <= 8 && { fontSize: 32 },
               ]}
               placeholder="0"
-              placeholderTextColor={theme.colors.textMuted}
+              placeholderTextColor={colors.textMuted}
               keyboardType="decimal-pad"
               value={amountStr}
               onChangeText={setAmountStr}
@@ -234,15 +258,19 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
             {[100, 500, 1000, 2000].map((val) => (
               <TouchableOpacity
                 key={val}
-                style={styles.quickChip}
+                style={[styles.quickChip, { backgroundColor: colors.cardElevated, borderColor: colors.border }]}
                 onPress={() => addPresetAmount(val)}
                 activeOpacity={0.7}
               >
-                <Text style={styles.quickChipText}>+{val}</Text>
+                <Text style={[styles.quickChipText, { color: colors.textSecondary }]}>+{val}</Text>
               </TouchableOpacity>
             ))}
             <TouchableOpacity
-              style={[styles.quickChip, styles.clearChip]}
+              style={[
+                styles.quickChip,
+                styles.clearChip,
+                { backgroundColor: colors.dangerLight, borderColor: colors.border },
+              ]}
               onPress={() => {
                 try {
                   Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -251,18 +279,25 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
               }}
               activeOpacity={0.7}
             >
-              <Text style={styles.clearChipText}>Clear</Text>
+              <Text style={[styles.clearChipText, { color: colors.outflow }]}>Clear</Text>
             </TouchableOpacity>
           </View>
         </View>
 
         {/* Where or What / Merchant */}
         <View style={styles.fieldBlock}>
-          <Text style={styles.inputLabel}>Where or what?</Text>
+          <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Where or what?</Text>
           <TextInput
-            style={styles.textInput}
+            style={[
+              styles.textInput,
+              {
+                backgroundColor: colors.inputBackground,
+                borderColor: colors.inputBorder,
+                color: colors.text,
+              },
+            ]}
             placeholder="e.g. Starbucks, Uber, Swiggy, AWS"
-            placeholderTextColor={theme.colors.textMuted}
+            placeholderTextColor={colors.textMuted}
             value={description}
             onChangeText={setDescription}
           />
@@ -277,16 +312,20 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
             onSelectCategory={(catId) => setCategoryId(catId)}
             onSelectSubCategory={(subId) => setSubCategoryId(subId)}
             onCategoryAdded={loadCategories}
-            accentColor={theme.colors.primary}
+            accentColor={colors.primary}
           />
         </View>
 
         {/* Date & Payment Mode Compact Row */}
         <View style={styles.fieldBlock}>
-          <Text style={styles.inputLabel}>Date & Payment Mode</Text>
+          <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Date & Payment Mode</Text>
           <View style={styles.dateAndPayRow}>
             <TouchableOpacity
-              style={[styles.compactPill, expenseDate === todayStr && styles.compactPillActive]}
+              style={[
+                styles.compactPill,
+                { backgroundColor: colors.card, borderColor: colors.cardBorder },
+                expenseDate === todayStr && { backgroundColor: colors.primaryLight, borderColor: colors.primary },
+              ]}
               onPress={() => {
                 try {
                   Haptics.selectionAsync();
@@ -295,14 +334,22 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
               }}
             >
               <Text
-                style={[styles.compactPillText, expenseDate === todayStr && styles.compactPillTextActive]}
+                style={[
+                  styles.compactPillText,
+                  { color: colors.textSecondary },
+                  expenseDate === todayStr && { color: colors.accent, fontWeight: '700' },
+                ]}
               >
                 Today
               </Text>
             </TouchableOpacity>
 
             <TouchableOpacity
-              style={[styles.compactPill, expenseDate === yesterdayStr && styles.compactPillActive]}
+              style={[
+                styles.compactPill,
+                { backgroundColor: colors.card, borderColor: colors.cardBorder },
+                expenseDate === yesterdayStr && { backgroundColor: colors.primaryLight, borderColor: colors.primary },
+              ]}
               onPress={() => {
                 try {
                   Haptics.selectionAsync();
@@ -313,7 +360,8 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
               <Text
                 style={[
                   styles.compactPillText,
-                  expenseDate === yesterdayStr && styles.compactPillTextActive,
+                  { color: colors.textSecondary },
+                  expenseDate === yesterdayStr && { color: colors.accent, fontWeight: '700' },
                 ]}
               >
                 Yesterday
@@ -321,11 +369,18 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
             </TouchableOpacity>
 
             <TextInput
-              style={styles.compactDateInput}
+              style={[
+                styles.compactDateInput,
+                {
+                  backgroundColor: colors.inputBackground,
+                  borderColor: colors.inputBorder,
+                  color: colors.text,
+                },
+              ]}
               value={expenseDate}
               onChangeText={setExpenseDate}
               placeholder="YYYY-MM-DD"
-              placeholderTextColor={theme.colors.textMuted}
+              placeholderTextColor={colors.textMuted}
             />
           </View>
 
@@ -337,7 +392,11 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
               return (
                 <TouchableOpacity
                   key={pm}
-                  style={[styles.compactPill, isSelected && styles.compactPillActive]}
+                  style={[
+                    styles.compactPill,
+                    { backgroundColor: colors.card, borderColor: colors.cardBorder },
+                    isSelected && { backgroundColor: colors.primaryLight, borderColor: colors.primary },
+                  ]}
                   onPress={() => {
                     try {
                       Haptics.selectionAsync();
@@ -345,7 +404,13 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
                     setPaymentMethod(pm);
                   }}
                 >
-                  <Text style={[styles.compactPillText, isSelected && styles.compactPillTextActive]}>
+                  <Text
+                    style={[
+                      styles.compactPillText,
+                      { color: colors.textSecondary },
+                      isSelected && { color: colors.accent, fontWeight: '700' },
+                    ]}
+                  >
                     {displayLabel}
                   </Text>
                 </TouchableOpacity>
@@ -356,7 +421,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
 
         {/* DEEP DETAIL MODE: Collapsed Drawer */}
         <TouchableOpacity
-          style={styles.accordionToggle}
+          style={[styles.accordionToggle, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
           onPress={() => setShowAdvanced(!showAdvanced)}
           activeOpacity={0.8}
         >
@@ -364,36 +429,44 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
             <Ionicons
               name={showAdvanced ? 'remove-circle-outline' : 'add-circle-outline'}
               size={18}
-              color={theme.colors.primary}
+              color={colors.accent}
             />
-            <Text style={styles.accordionText}>
+            <Text style={[styles.accordionText, { color: colors.textSecondary }]}>
               {showAdvanced ? 'Hide Details' : '+ Add Vendor, Invoice & Notes'}
             </Text>
           </View>
           <Ionicons
             name={showAdvanced ? 'chevron-up' : 'chevron-down'}
             size={16}
-            color={theme.colors.textMuted}
+            color={colors.textMuted}
           />
         </TouchableOpacity>
 
         {showAdvanced && (
-          <View style={styles.drawerCard}>
+          <View style={[styles.drawerCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             {/* Vendor Selector */}
             {vendors.length > 0 ? (
               <View style={styles.drawerBlock}>
-                <Text style={styles.inputLabel}>Vendor Directory</Text>
+                <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Vendor Directory</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.vendorScroll}>
                   {vendors.map((v) => {
                     const isSelected = vendorId === v.id;
                     return (
                       <TouchableOpacity
                         key={v.id}
-                        style={[styles.vendorChip, isSelected && styles.vendorChipActive]}
+                        style={[
+                          styles.vendorChip,
+                          { backgroundColor: colors.cardElevated, borderColor: colors.border },
+                          isSelected && { backgroundColor: colors.primaryLight, borderColor: colors.primary },
+                        ]}
                         onPress={() => setVendorId(isSelected ? '' : v.id)}
                       >
                         <Text
-                          style={[styles.vendorChipText, isSelected && styles.vendorChipTextActive]}
+                          style={[
+                            styles.vendorChipText,
+                            { color: colors.textSecondary },
+                            isSelected && { color: colors.accent, fontWeight: '700' },
+                          ]}
                         >
                           {v.name}
                         </Text>
@@ -406,11 +479,18 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
 
             {/* Invoice / Bill Number */}
             <View style={styles.drawerBlock}>
-              <Text style={styles.inputLabel}>Invoice / Bill Number</Text>
+              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Invoice / Bill Number</Text>
               <TextInput
-                style={styles.textInput}
+                style={[
+                  styles.textInput,
+                  {
+                    backgroundColor: colors.inputBackground,
+                    borderColor: colors.inputBorder,
+                    color: colors.text,
+                  },
+                ]}
                 placeholder="e.g. INV-2026-0042"
-                placeholderTextColor={theme.colors.textMuted}
+                placeholderTextColor={colors.textMuted}
                 value={billNumber}
                 onChangeText={setBillNumber}
               />
@@ -418,11 +498,20 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
 
             {/* Notes */}
             <View style={styles.drawerBlock}>
-              <Text style={styles.inputLabel}>Notes</Text>
+              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Notes</Text>
               <TextInput
-                style={[styles.textInput, { height: 60, textAlignVertical: 'top' }]}
+                style={[
+                  styles.textInput,
+                  {
+                    height: 60,
+                    textAlignVertical: 'top',
+                    backgroundColor: colors.inputBackground,
+                    borderColor: colors.inputBorder,
+                    color: colors.text,
+                  },
+                ]}
                 placeholder="Optional expense notes..."
-                placeholderTextColor={theme.colors.textMuted}
+                placeholderTextColor={colors.textMuted}
                 multiline
                 value={notes}
                 onChangeText={setNotes}
@@ -433,9 +522,13 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
       </ScrollView>
 
       {/* STICKY BOTTOM CTA BAR */}
-      <View style={styles.stickyBottomBar}>
+      <View style={[styles.stickyBottomBar, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
         <TouchableOpacity
-          style={[styles.stickyButton, loading && styles.stickyButtonDisabled]}
+          style={[
+            styles.stickyButton,
+            { backgroundColor: colors.primary },
+            loading && styles.stickyButtonDisabled,
+          ]}
           onPress={handleSubmit}
           disabled={loading}
           activeOpacity={0.85}
@@ -461,32 +554,39 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
         onRequestClose={() => setPasteModalOpen(false)}
       >
         <View style={styles.modalOverlay}>
-          <View style={styles.modalSheet}>
+          <View style={[styles.modalSheet, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
             <View style={styles.modalHeader}>
               <View style={styles.modalTitleRow}>
-                <Ionicons name="sparkles" size={18} color="#F59E0B" />
-                <Text style={styles.modalTitle}>Paste Bank SMS or UPI Alert</Text>
+                <Ionicons name="sparkles" size={18} color={colors.accent} />
+                <Text style={[styles.modalTitle, { color: colors.text }]}>Paste Bank SMS or UPI Alert</Text>
               </View>
               <TouchableOpacity
                 onPress={() => setPasteModalOpen(false)}
                 style={styles.modalCloseBtn}
               >
-                <Ionicons name="close" size={20} color={theme.colors.textSecondary} />
+                <Ionicons name="close" size={20} color={colors.textSecondary} />
               </TouchableOpacity>
             </View>
 
             <TextInput
-              style={styles.modalInput}
+              style={[
+                styles.modalInput,
+                {
+                  backgroundColor: colors.inputBackground,
+                  borderColor: colors.inputBorder,
+                  color: colors.text,
+                },
+              ]}
               multiline
               placeholder="e.g. Paid Rs. 450 to Starbucks on UPI Ref 92837..."
-              placeholderTextColor={theme.colors.textMuted}
+              placeholderTextColor={colors.textMuted}
               value={rawText}
               onChangeText={setRawText}
               autoFocus
             />
 
             <TouchableOpacity
-              style={styles.modalParseBtn}
+              style={[styles.modalParseBtn, { backgroundColor: colors.primary }]}
               onPress={handleParseText}
               disabled={parsing}
               activeOpacity={0.8}
@@ -536,9 +636,9 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
-    backgroundColor: 'rgba(245, 158, 11, 0.15)',
+    backgroundColor: theme.colors.primaryLight,
     borderWidth: 1,
-    borderColor: 'rgba(245, 158, 11, 0.3)',
+    borderColor: theme.colors.border,
     borderRadius: theme.radius.pill,
     paddingVertical: 5,
     paddingHorizontal: 12,
@@ -546,7 +646,7 @@ const styles = StyleSheet.create({
   magicPillText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#F59E0B',
+    color: theme.colors.accent,
   },
   heroAmountCard: {
     backgroundColor: theme.colors.card,
@@ -608,8 +708,8 @@ const styles = StyleSheet.create({
     fontVariant: ['tabular-nums'],
   },
   clearChip: {
-    backgroundColor: 'rgba(255, 87, 87, 0.12)',
-    borderColor: 'rgba(255, 87, 87, 0.25)',
+    backgroundColor: theme.colors.dangerLight,
+    borderColor: theme.colors.border,
   },
   clearChipText: {
     fontSize: 12,
@@ -816,7 +916,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#D97706',
+    backgroundColor: theme.colors.primary,
     paddingVertical: 14,
     borderRadius: theme.radius.md,
     gap: 8,

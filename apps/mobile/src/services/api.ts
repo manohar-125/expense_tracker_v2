@@ -1,6 +1,14 @@
 import { Platform, NativeModules } from 'react-native';
 import Constants from 'expo-constants';
 import { enqueueMutation } from './syncQueue';
+import { appStorage } from './storage';
+
+const AUTH_TOKEN_KEY = '@auth_token';
+let unauthorizedHandler: (() => void) | null = null;
+
+export function setUnauthorizedHandler(handler: (() => void) | null) {
+  unauthorizedHandler = handler;
+}
 
 /**
  * Dynamically resolves the API host:
@@ -129,13 +137,24 @@ export async function fetchFromApi<T>(
     controller.abort();
   }, timeoutMs);
 
+  const isAuthCredentialRoute = endpoint === '/auth/login' || endpoint === '/auth/register';
+  const existingHeaders = (options?.headers || {}) as Record<string, string>;
+  let authHeaders: Record<string, string> = {};
+  if (!isAuthCredentialRoute && !existingHeaders.Authorization && !existingHeaders.authorization) {
+    const token = await appStorage.getItem(AUTH_TOKEN_KEY);
+    if (token) {
+      authHeaders = { Authorization: `Bearer ${token}` };
+    }
+  }
+
   try {
     const res = await fetch(url, {
       ...options,
       signal: controller.signal,
       headers: {
         'Content-Type': 'application/json',
-        ...options?.headers,
+        ...authHeaders,
+        ...existingHeaders,
       },
     });
 
@@ -143,6 +162,10 @@ export async function fetchFromApi<T>(
 
     if (!res.ok) {
       const errorText = await res.text();
+      if (res.status === 401 && !isAuthCredentialRoute) {
+        apiCache.clear();
+        unauthorizedHandler?.();
+      }
       throw new HttpStatusError(extractApiErrorMessage(errorText, res.status), res.status);
     }
 
@@ -158,7 +181,10 @@ export async function fetchFromApi<T>(
   } catch (error: any) {
     clearTimeout(timer);
 
-    if (method === 'GET') {
+    const isClientHttpError =
+      error instanceof HttpStatusError && error.status >= 400 && error.status < 500;
+
+    if (method === 'GET' && !isClientHttpError) {
       const stale = apiCache.get(cacheKey);
       if (stale) {
         console.warn(`[Network] Offline/timeout for ${endpoint}, using stale cache.`);
@@ -166,8 +192,7 @@ export async function fetchFromApi<T>(
       }
     }
 
-    const isRetryableNetworkFailure =
-      !(error instanceof HttpStatusError && error.status >= 400 && error.status < 500);
+    const isRetryableNetworkFailure = !isClientHttpError;
 
     if (isRetryableNetworkFailure && isQueueableMutation(method, endpoint)) {
       const bodyStr = typeof options?.body === 'string' ? options.body : undefined;

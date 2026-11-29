@@ -106,7 +106,7 @@ export default function SettingsScreen() {
 
     const startTime = Date.now();
     try {
-      await fetchFromApi('/categories', { skipCache: true, timeoutMs: 45000 });
+      await fetchFromApi('/health', { skipCache: true, timeoutMs: 45000 });
       const duration = Date.now() - startTime;
       setPingResult({
         status: 'success',
@@ -145,13 +145,13 @@ export default function SettingsScreen() {
       if (!accepted) {
         Alert.alert(
           'Add from Launcher',
-          'Long-press your Android home screen, tap Widgets, and drag "FinLedger Quick Add" onto your screen.',
+          'Long-press your Android home screen, tap Widgets, and drag "Quick Add (+)" onto your screen.',
         );
       }
     } catch {
       Alert.alert(
         'Development / APK Build Required',
-        'Home screen widgets work in your EAS APK or development build (not Expo Go). Long-press your home screen to add "FinLedger Quick Add".',
+        'Home screen widgets work in your EAS APK or development build (not Expo Go). Long-press your home screen to add "Quick Add (+)".',
       );
     }
   };
@@ -494,7 +494,7 @@ export default function SettingsScreen() {
             <Text style={[styles.cardTitle, { color: colors.text }]}>Home Screen Quick Widget</Text>
           </View>
           <Text style={[styles.sectionSubtitle, { color: colors.textSecondary }]}>
-            Pin the Quick Expense & Saving keypad widget directly to your Android home screen (EAS APK / dev build).
+            Pin the 1×1 + quick-add button directly to your Android home screen (EAS APK / dev build).
           </Text>
           <TouchableOpacity
             style={[styles.authSubmitBtn, { backgroundColor: colors.primary }]}
