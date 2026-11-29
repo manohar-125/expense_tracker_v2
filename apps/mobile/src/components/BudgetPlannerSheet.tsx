@@ -53,7 +53,7 @@ export const BudgetPlannerSheet: React.FC<BudgetPlannerSheetProps> = ({
     setLoading(true);
     try {
       const b: BudgetSummary = await budgetService.getBudget(month);
-      setTotalBudget(String(b.totalBudget || 50000));
+      setTotalBudget(String(b.totalBudget ?? 50000));
       setRolloverUnused(b.rolloverUnused || false);
 
       const map: Record<string, string> = {};
@@ -77,24 +77,28 @@ export const BudgetPlannerSheet: React.FC<BudgetPlannerSheetProps> = ({
     }));
   };
 
-  const totalNum = parseFloat(totalBudget) || 0;
+  const parsedBudget = totalBudget.trim() === '' ? 0 : parseFloat(totalBudget);
+  const totalNum = isNaN(parsedBudget) ? -1 : parsedBudget;
   const totalAllocated = Object.values(categoryBudgets).reduce((sum, v) => {
     return sum + (parseFloat(v) || 0);
   }, 0);
-  const unallocated = totalNum - totalAllocated;
+  const unallocated = Math.max(0, totalNum) - totalAllocated;
 
   const handleSave = async () => {
-    if (totalNum <= 0) {
-      Alert.alert('Invalid Budget', 'Please enter a valid monthly budget limit.');
+    if (isNaN(totalNum) || totalNum < 0) {
+      Alert.alert('Invalid Budget', 'Please enter 0 or a valid monthly budget limit.');
       return;
     }
 
     setSaving(true);
     try {
-      const allocList = Object.entries(categoryBudgets).map(([catId, amountStr]) => ({
-        categoryId: catId,
-        allocatedAmount: parseFloat(amountStr) || 0,
-      }));
+      const allocList =
+        totalNum === 0
+          ? []
+          : Object.entries(categoryBudgets).map(([catId, amountStr]) => ({
+              categoryId: catId,
+              allocatedAmount: parseFloat(amountStr) || 0,
+            }));
 
       await budgetService.setBudget({
         month,
@@ -148,7 +152,33 @@ export const BudgetPlannerSheet: React.FC<BudgetPlannerSheetProps> = ({
             >
               {/* Overall Monthly Budget */}
               <View style={[styles.card, { backgroundColor: colors.cardElevated, borderColor: colors.border }]}>
-                <Text style={[styles.cardLabel, { color: colors.textSecondary }]}>Overall Monthly Target (₹)</Text>
+                <View style={styles.cardHeaderRow}>
+                  <Text style={[styles.cardLabel, { color: colors.textSecondary }]}>
+                    Overall Monthly Target (₹)
+                  </Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      setTotalBudget('0');
+                      setCategoryBudgets({});
+                    }}
+                    style={[
+                      styles.zeroBudgetBtn,
+                      {
+                        backgroundColor: totalNum === 0 ? colors.primary : colors.card,
+                        borderColor: colors.border,
+                      },
+                    ]}
+                  >
+                    <Text
+                      style={[
+                        styles.zeroBudgetBtnText,
+                        { color: totalNum === 0 ? '#ffffff' : colors.textSecondary },
+                      ]}
+                    >
+                      No Limit (₹0)
+                    </Text>
+                  </TouchableOpacity>
+                </View>
                 <View style={styles.amountInputRow}>
                   <Text style={[styles.currencySymbol, { color: colors.text }]}>₹</Text>
                   <TextInput
@@ -156,32 +186,60 @@ export const BudgetPlannerSheet: React.FC<BudgetPlannerSheetProps> = ({
                     keyboardType="numeric"
                     value={totalBudget}
                     onChangeText={setTotalBudget}
-                    placeholder="50000"
+                    placeholder="0 (No limit)"
                     placeholderTextColor={colors.textMuted}
                   />
                 </View>
 
-                {/* Unallocated indicator */}
+                {/* Unallocated / No Limit indicator */}
                 <View
                   style={[
                     styles.unallocatedPill,
-                    { backgroundColor: unallocated < 0 ? colors.dangerLight : colors.savingsLight },
+                    {
+                      backgroundColor:
+                        totalNum === 0
+                          ? colors.card
+                          : unallocated < 0
+                            ? colors.dangerLight
+                            : colors.savingsLight,
+                    },
                   ]}
                 >
                   <Ionicons
-                    name={unallocated >= 0 ? 'checkmark-circle' : 'alert-circle'}
+                    name={
+                      totalNum === 0
+                        ? 'information-circle-outline'
+                        : unallocated >= 0
+                          ? 'checkmark-circle'
+                          : 'alert-circle'
+                    }
                     size={16}
-                    color={unallocated >= 0 ? colors.success : colors.danger}
+                    color={
+                      totalNum === 0
+                        ? colors.textSecondary
+                        : unallocated >= 0
+                          ? colors.success
+                          : colors.danger
+                    }
                   />
                   <Text
                     style={[
                       styles.unallocatedText,
-                      { color: unallocated < 0 ? colors.danger : colors.success },
+                      {
+                        color:
+                          totalNum === 0
+                            ? colors.textSecondary
+                            : unallocated < 0
+                              ? colors.danger
+                              : colors.success,
+                      },
                     ]}
                   >
-                    {unallocated >= 0
-                      ? `Unallocated: ₹${unallocated.toLocaleString('en-IN')}`
-                      : `Over-allocated by: ₹${Math.abs(unallocated).toLocaleString('en-IN')}`}
+                    {totalNum === 0
+                      ? 'Tracking only — no monthly spending cap'
+                      : unallocated >= 0
+                        ? `Unallocated: ₹${unallocated.toLocaleString('en-IN')}`
+                        : `Over-allocated by: ₹${Math.abs(unallocated).toLocaleString('en-IN')}`}
                   </Text>
                 </View>
               </View>
@@ -352,16 +410,26 @@ const styles = StyleSheet.create({
     marginTop: 12,
     gap: 6,
   },
-  unallocatedOver: {
-    backgroundColor: theme.colors.dangerLight,
-  },
   unallocatedText: {
     fontSize: 12,
     fontWeight: '600',
     color: theme.colors.success,
   },
-  unallocatedTextOver: {
-    color: theme.colors.danger,
+  cardHeaderRow: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    marginBottom: 8,
+  },
+  zeroBudgetBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+    borderRadius: 8,
+    borderWidth: 1,
+  },
+  zeroBudgetBtnText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   rolloverRow: {
     flexDirection: 'row',

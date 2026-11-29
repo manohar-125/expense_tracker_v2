@@ -152,7 +152,7 @@ export default function HomeScreen() {
   };
 
   const totalSpent = summary?.totalAmount || 0;
-  const totalBudget = summary?.monthlyBudget || 50000;
+  const totalBudget = summary?.monthlyBudget ?? 50000;
   const totalSaved = summary?.savings?.totalSaved || 0;
   const savingsWins = summary?.savings?.savingsCount || 0;
   const streakDays = summary?.savings?.streakDays || 0;
@@ -303,13 +303,13 @@ export default function HomeScreen() {
               >
                 <Ionicons
                   name={
-                    projectedSpend > totalBudget
+                    totalBudget > 0 && projectedSpend > totalBudget
                       ? 'alert-circle-outline'
                       : 'trending-up-outline'
                   }
                   size={16}
                   color={
-                    projectedSpend > totalBudget
+                    totalBudget > 0 && projectedSpend > totalBudget
                       ? colors.outflow
                       : colors.success
                   }
@@ -321,7 +321,7 @@ export default function HomeScreen() {
               <Text
                 style={[
                   styles.pulseValue,
-                  { color: projectedSpend > totalBudget ? colors.outflow : colors.text },
+                  { color: totalBudget > 0 && projectedSpend > totalBudget ? colors.outflow : colors.text },
                 ]}
                 numberOfLines={1}
                 adjustsFontSizeToFit

@@ -7,7 +7,6 @@ import { SignInPromptCard } from '../../../components/SignInPromptCard';
 import { useAuth } from '../../../context/AuthContext';
 import { useTheme } from '../../../context/ThemeContext';
 import { expenseService, ExpenseItem } from '../../../features/expenses/expenseService';
-import { theme } from '../../../theme/colors';
 
 export default function EditExpenseScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -32,7 +31,7 @@ export default function EditExpenseScreen() {
       await expenseService.update(id, values);
       try {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } catch { }
+      } catch {}
       Alert.alert('Success', 'Expense updated successfully!');
       router.back();
     }
@@ -69,17 +68,14 @@ export default function EditExpenseScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.background,
   },
   center: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: theme.colors.background,
     gap: 12,
   },
   loadingText: {
     fontSize: 13,
-    color: theme.colors.textSecondary,
   },
 });

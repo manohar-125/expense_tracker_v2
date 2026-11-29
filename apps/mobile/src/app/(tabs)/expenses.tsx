@@ -638,19 +638,10 @@ const styles = StyleSheet.create({
     borderRadius: theme.radius.sm,
     alignItems: 'center',
   },
-  tabBtnActive: {
-    backgroundColor: theme.colors.primary,
-  },
-  tabBtnActiveSaved: {
-    backgroundColor: theme.colors.savingsPrimary,
-  },
   tabBtnText: {
     fontSize: 11,
     fontWeight: '700',
     color: theme.colors.textSecondary,
-  },
-  tabBtnTextActive: {
-    color: '#ffffff',
   },
   searchBar: {
     flexDirection: 'row',
@@ -689,10 +680,6 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: theme.colors.border,
   },
-  filterPillActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
-  },
   filterPillText: {
     fontSize: 11,
     fontWeight: '600',
@@ -728,10 +715,6 @@ const styles = StyleSheet.create({
     backgroundColor: theme.colors.cardElevated,
     borderWidth: 1,
     borderColor: theme.colors.border,
-  },
-  subFilterPillActive: {
-    backgroundColor: theme.colors.primary,
-    borderColor: theme.colors.primary,
   },
   subFilterPillText: {
     fontSize: 10,

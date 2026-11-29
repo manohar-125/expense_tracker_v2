@@ -346,9 +346,11 @@ export class ExpensesService {
       amount,
     }));
 
-    const monthlyBudget = monthlyBudgetRecord?.totalBudget || 50000;
-    const budgetRemaining = this.roundCurrency(Math.max(0, monthlyBudget - totalAmount));
-    const budgetSpentPercent = monthlyBudget > 0 ? Math.min(100, Math.round((totalAmount / monthlyBudget) * 100)) : 0;
+    const monthlyBudget = monthlyBudgetRecord?.totalBudget ?? 50000;
+    const budgetRemaining =
+      monthlyBudget > 0 ? this.roundCurrency(Math.max(0, monthlyBudget - totalAmount)) : 0;
+    const budgetSpentPercent =
+      monthlyBudget > 0 ? Math.min(100, Math.round((totalAmount / monthlyBudget) * 100)) : 0;
 
     const now = new Date();
     const isCurrentMonth = now.getFullYear() === y && now.getMonth() + 1 === m;

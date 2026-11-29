@@ -6,7 +6,7 @@ import {
 
 export type ExpenseItem = Expense;
 
-export interface ParsedExpense {
+interface ParsedExpense {
   amount: number;
   description: string;
   vendorName?: string | null;

@@ -58,8 +58,6 @@ export function getApiBaseUrl(): string {
   return 'http://localhost:3001';
 }
 
-export const API_BASE_URL = getApiBaseUrl();
-
 // Fast in-memory cache for Stale-While-Revalidate (0ms tab switching)
 interface CacheEntry<T> {
   data: T;
