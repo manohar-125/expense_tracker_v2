@@ -466,54 +466,108 @@ export class ExpensesService {
     if (/swiggy|zomato/i.test(lower)) {
       targetCatName = 'Food & Dining';
       targetSubName = 'Swiggy / Zomato';
-    } else if (/blinkit|zepto|grocer|instamart|bigbasket|nature's basket/i.test(lower)) {
+    } else if (/blinkit|zepto|grocer|instamart|bigbasket|kirana|dmart|nature's basket/i.test(lower)) {
       targetCatName = 'Food & Dining';
-      targetSubName = 'Groceries & Blinkit';
+      targetSubName = 'Groceries & Quick-Commerce';
     } else if (/coffee|starbucks|chai|tea|cafe|blue tokai|snack|bakery/i.test(lower)) {
       targetCatName = 'Food & Dining';
       targetSubName = 'Coffee & Snacks';
+    } else if (/team lunch|client lunch|client dinner|client meal/i.test(lower)) {
+      targetCatName = 'Food & Dining';
+      targetSubName = 'Team / Client Meals';
     } else if (/food|lunch|dinner|restaurant|pizza|burger|eat|meal|dine/i.test(lower)) {
       targetCatName = 'Food & Dining';
       targetSubName = 'Dining Out';
     } else if (/uber|ola|rapido|cab|auto|taxi/i.test(lower)) {
-      targetCatName = 'Transport';
-      targetSubName = 'Cab / Auto (Uber/Ola)';
-    } else if (/fuel|petrol|diesel|iocl|hpcl|bpcl|shell/i.test(lower)) {
-      targetCatName = 'Transport';
-      targetSubName = 'Fuel (Petrol/Diesel)';
-    } else if (/metro|bus|bmtc|dmrc|irctc|train/i.test(lower)) {
-      targetCatName = 'Transport';
+      targetCatName = 'Transport & Travel';
+      targetSubName = 'Cab / Auto (Uber/Ola/Rapido)';
+    } else if (/fuel|petrol|diesel|ev charg|iocl|hpcl|bpcl|shell/i.test(lower)) {
+      targetCatName = 'Transport & Travel';
+      targetSubName = 'Fuel (Petrol/Diesel/EV)';
+    } else if (/irctc|train|rail/i.test(lower)) {
+      targetCatName = 'Transport & Travel';
+      targetSubName = 'Train & Rail (IRCTC)';
+    } else if (/metro|bus|bmtc|dmrc/i.test(lower)) {
+      targetCatName = 'Transport & Travel';
       targetSubName = 'Metro & Bus';
-    } else if (/flight|indigo|air india|vistara|spicejet|airport/i.test(lower)) {
-      targetCatName = 'Transport';
+    } else if (/flight|indigo|air india|vistara|spicejet|akasa|airport/i.test(lower)) {
+      targetCatName = 'Transport & Travel';
       targetSubName = 'Flights';
+    } else if (/hotel|airbnb|oyo|stay|resort|makemytrip|goibibo/i.test(lower)) {
+      targetCatName = 'Transport & Travel';
+      targetSubName = 'Hotels & Stay';
+    } else if (/fastag|toll|parking/i.test(lower)) {
+      targetCatName = 'Transport & Travel';
+      targetSubName = 'Tolls, Parking & FASTag';
     } else if (/electricity|power|bescom|tata power|adani/i.test(lower)) {
-      targetCatName = 'Bills & Utilities';
+      targetCatName = 'Housing & Bills';
       targetSubName = 'Electricity';
+    } else if (/lpg|indane|bharat gas|hp gas|piped gas|water bill/i.test(lower)) {
+      targetCatName = 'Housing & Bills';
+      targetSubName = 'Water & Gas (LPG/PNG)';
     } else if (/wifi|internet|airtel|jio|vi|recharge|broadband|mobile bill/i.test(lower)) {
-      targetCatName = 'Bills & Utilities';
+      targetCatName = 'Housing & Bills';
       targetSubName = 'Wi-Fi & Mobile Recharge';
-    } else if (/rent|society|maintenance/i.test(lower)) {
-      targetCatName = 'Bills & Utilities';
+    } else if (/society|maintenance|mygate|nobroker/i.test(lower)) {
+      targetCatName = 'Housing & Bills';
+      targetSubName = 'Society Maintenance';
+    } else if (/maid|cook|domestic help|urban company|plumber|electrician/i.test(lower)) {
+      targetCatName = 'Housing & Bills';
+      targetSubName = 'Maid / Cook & Home Help';
+    } else if (/rent/i.test(lower)) {
+      targetCatName = 'Housing & Bills';
       targetSubName = 'House Rent';
-    } else if (/netflix|spotify|hotstar|prime|youtube premium|subscription/i.test(lower)) {
-      targetCatName = 'Bills & Utilities';
-      targetSubName = 'Subscriptions (OTT/Apps)';
-    } else if (/amazon|flipkart|myntra|zara|h&m|clothing|fashion|ajio/i.test(lower)) {
-      targetCatName = 'Shopping';
-      targetSubName = 'Clothing & Fashion';
+    } else if (/netflix|spotify|hotstar|prime|youtube premium|ott|subscription/i.test(lower)) {
+      targetCatName = 'Entertainment & Subscriptions';
+      targetSubName = 'OTT & App Subscriptions';
+    } else if (/bookmyshow|pvr|inox|movie|cinema|concert|event/i.test(lower)) {
+      targetCatName = 'Entertainment & Subscriptions';
+      targetSubName = 'Movies & Events';
+    } else if (/steam|playstation|xbox|gaming|game/i.test(lower)) {
+      targetCatName = 'Entertainment & Subscriptions';
+      targetSubName = 'Games & Hobbies';
+    } else if (/salon|grooming|haircut|nykaa|skincare|cosmetic/i.test(lower)) {
+      targetCatName = 'Shopping & Personal';
+      targetSubName = 'Personal Care & Grooming';
+    } else if (/amazon|flipkart|myntra|zara|h&m|clothing|fashion|ajio|footwear|shoes/i.test(lower)) {
+      targetCatName = 'Shopping & Personal';
+      targetSubName = 'Clothing & Footwear';
     } else if (/croma|reliance digital|electronics|apple|gadget|laptop|phone/i.test(lower)) {
-      targetCatName = 'Shopping';
+      targetCatName = 'Shopping & Personal';
       targetSubName = 'Electronics & Gadgets';
-    } else if (/aws|gcp|cloud|github|openai|figma|slack|notion|saas|software/i.test(lower)) {
+    } else if (/aws|gcp|cloud|github|openai|figma|slack|notion|saas|software|domain/i.test(lower)) {
       targetCatName = 'Business & Ops';
-      targetSubName = 'Software & SaaS';
-    } else if (/doctor|hospital|apollo|1mg|pharmacy|meds|medicine/i.test(lower)) {
-      targetCatName = 'Health & Fitness';
-      targetSubName = 'Doctor & Pharmacy';
-    } else if (/gym|cult|fitness|workout|protein/i.test(lower)) {
-      targetCatName = 'Health & Fitness';
-      targetSubName = 'Fitness & Gym';
+      targetSubName = 'Software, SaaS & Cloud';
+    } else if (/stationery|furniture|office suppl/i.test(lower)) {
+      targetCatName = 'Business & Ops';
+      targetSubName = 'Office Supplies & Equipment';
+    } else if (/1mg|pharmeasy|pharmacy|meds|medicine|chemist/i.test(lower)) {
+      targetCatName = 'Health & Wellness';
+      targetSubName = 'Pharmacy & Medicines';
+    } else if (/lab|diagnostic|thyrocare|lal path|blood test/i.test(lower)) {
+      targetCatName = 'Health & Wellness';
+      targetSubName = 'Lab Tests & Diagnostics';
+    } else if (/doctor|hospital|apollo|clinic/i.test(lower)) {
+      targetCatName = 'Health & Wellness';
+      targetSubName = 'Doctor & Clinic';
+    } else if (/gym|cult|fitness|workout|yoga|protein/i.test(lower)) {
+      targetCatName = 'Health & Wellness';
+      targetSubName = 'Fitness, Gym & Sports';
+    } else if (/insurance|lic|policybazaar|acko|hdfc ergo/i.test(lower)) {
+      targetCatName = 'Finance, Insurance & Taxes';
+      targetSubName = 'Health / Life / Vehicle Insurance';
+    } else if (/emi|loan/i.test(lower)) {
+      targetCatName = 'Finance, Insurance & Taxes';
+      targetSubName = 'EMIs & Loan Payments';
+    } else if (/gst|income tax|tax|challan|ca fee/i.test(lower)) {
+      targetCatName = 'Finance, Insurance & Taxes';
+      targetSubName = 'Income Tax / GST / CA Fees';
+    } else if (/udemy|coursera|course|tuition|exam/i.test(lower)) {
+      targetCatName = 'Gifts, Education & Misc';
+      targetSubName = 'Courses & Upskilling';
+    } else if (/gift|donation|charity|temple/i.test(lower)) {
+      targetCatName = 'Gifts, Education & Misc';
+      targetSubName = 'Gifts & Celebrations';
     }
 
     let matchedCat = categories.find((c) => {
@@ -525,9 +579,13 @@ export class ExpensesService {
         tName.includes(cName) ||
         (tName.includes('food') && cName.includes('food')) ||
         (tName.includes('transport') && (cName.includes('transport') || cName.includes('travel'))) ||
-        (tName.includes('bill') && (cName.includes('util') || cName.includes('bill'))) ||
-        (tName.includes('shop') && cName.includes('shop')) ||
-        (tName.includes('business') && (cName.includes('business') || cName.includes('office')))
+        (tName.includes('housing') && (cName.includes('housing') || cName.includes('util') || cName.includes('bill'))) ||
+        (tName.includes('shopping') && cName.includes('shop')) ||
+        (tName.includes('health') && cName.includes('health')) ||
+        (tName.includes('entertainment') && cName.includes('entertainment')) ||
+        (tName.includes('business') && (cName.includes('business') || cName.includes('office'))) ||
+        (tName.includes('finance') && (cName.includes('finance') || cName.includes('insurance') || cName.includes('tax'))) ||
+        (tName.includes('gift') && (cName.includes('gift') || cName.includes('education') || cName.includes('misc')))
       );
     });
     if (!matchedCat && categories.length > 0) matchedCat = categories[0];

@@ -31,7 +31,7 @@ export default function ExpenseDetailScreen() {
   const handleDelete = () => {
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    } catch { }
+    } catch {}
 
     Alert.alert('Delete Expense', 'Are you sure you want to delete this expense record?', [
       { text: 'Cancel', style: 'cancel' },
@@ -43,7 +43,7 @@ export default function ExpenseDetailScreen() {
             await expenseService.delete(id);
             try {
               Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-            } catch { }
+            } catch {}
             router.back();
           }
         },
@@ -70,7 +70,10 @@ export default function ExpenseDetailScreen() {
   const finalTotal = expense.amount;
 
   return (
-    <ScrollView style={[styles.container, { backgroundColor: colors.background }]} contentContainerStyle={styles.content}>
+    <ScrollView
+      style={[styles.container, { backgroundColor: colors.background }]}
+      contentContainerStyle={styles.content}
+    >
       <View style={[styles.heroCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <CategoryIcon categoryName={expense.categoryName} size={48} />
         <Text
@@ -89,18 +92,34 @@ export default function ExpenseDetailScreen() {
 
       <View style={[styles.detailsCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <DetailRow icon="calendar-outline" label="Date" value={expense.expenseDate} />
-        <DetailRow icon="folder-outline" label="Category" value={expense.categoryName || expense.categoryId} />
+        <DetailRow
+          icon="folder-outline"
+          label="Category"
+          value={expense.categoryName || expense.categoryId}
+        />
         {Boolean(expense.subCategoryName) ? (
-          <DetailRow icon="git-commit-outline" label="Sub-Category" value={expense.subCategoryName || ''} />
+          <DetailRow
+            icon="git-commit-outline"
+            label="Sub-Category"
+            value={expense.subCategoryName || ''}
+          />
         ) : null}
         {Boolean(expense.vendorName) ? (
           <DetailRow icon="business-outline" label="Vendor" value={expense.vendorName || ''} />
         ) : null}
         <DetailRow icon="wallet-outline" label="Payment Mode" value={expense.paymentMethod} />
-        <DetailRow icon="checkmark-done-circle-outline" label="Payment Status" value={expense.paymentStatus} />
+        <DetailRow
+          icon="checkmark-done-circle-outline"
+          label="Payment Status"
+          value={expense.paymentStatus}
+        />
 
         {Boolean(expense.billNumber) ? (
-          <DetailRow icon="document-text-outline" label="Bill / Reference" value={expense.billNumber || ''} />
+          <DetailRow
+            icon="document-text-outline"
+            label="Bill / Reference"
+            value={expense.billNumber || ''}
+          />
         ) : null}
         {Boolean(expense.notes) ? (
           <DetailRow icon="chatbox-ellipses-outline" label="Notes" value={expense.notes || ''} />
@@ -113,7 +132,7 @@ export default function ExpenseDetailScreen() {
           onPress={() => {
             try {
               Haptics.selectionAsync();
-            } catch { }
+            } catch {}
             router.push(`/expense/${expense.id}/edit`);
           }}
           activeOpacity={0.8}
@@ -123,7 +142,10 @@ export default function ExpenseDetailScreen() {
         </TouchableOpacity>
 
         <TouchableOpacity
-          style={[styles.deleteButton, { backgroundColor: colors.dangerLight, borderColor: colors.border }]}
+          style={[
+            styles.deleteButton,
+            { backgroundColor: colors.dangerLight, borderColor: colors.border },
+          ]}
           onPress={handleDelete}
           activeOpacity={0.8}
         >

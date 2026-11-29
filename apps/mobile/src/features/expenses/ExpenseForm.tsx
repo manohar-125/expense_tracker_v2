@@ -17,7 +17,7 @@ import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Category } from '@expense-tracker/shared';
-import { fetchFromApi } from '../../services/api';
+import { fetchFromApi, subscribeDataSync } from '../../services/api';
 import { categoryService } from '../../services/categoryService';
 import { theme } from '../../theme/colors';
 import { useTheme } from '../../context/ThemeContext';
@@ -126,6 +126,12 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
 
   useEffect(() => {
     loadFormOptions();
+  }, [loadFormOptions]);
+
+  useEffect(() => {
+    return subscribeDataSync(() => {
+      loadFormOptions();
+    });
   }, [loadFormOptions]);
 
   useFocusEffect(

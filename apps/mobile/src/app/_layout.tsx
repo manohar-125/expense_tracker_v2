@@ -3,7 +3,7 @@ import { Stack as ExpoStack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { ThemeProvider, useTheme } from '../context/ThemeContext';
 import { AuthProvider } from '../context/AuthContext';
-import { clearApiCache, getApiBaseUrl } from '../services/api';
+import { getApiBaseUrl, markApiCacheStale, notifyDataSynced } from '../services/api';
 import { startAutoSync } from '../services/syncQueue';
 
 const Stack = ExpoStack as any;
@@ -35,7 +35,10 @@ function RootNavigator() {
 
 export default function RootLayout() {
   useEffect(() => {
-    return startAutoSync(getApiBaseUrl, () => clearApiCache());
+    return startAutoSync(getApiBaseUrl, () => {
+      markApiCacheStale();
+      notifyDataSynced();
+    });
   }, []);
 
   return (

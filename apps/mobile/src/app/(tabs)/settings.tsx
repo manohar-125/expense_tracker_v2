@@ -17,8 +17,14 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
-import { getApiBaseUrl, clearApiCache, fetchFromApi } from '../../services/api';
-import { flushSyncQueue, subscribeSyncState } from '../../services/syncQueue';
+import {
+  getApiBaseUrl,
+  clearApiCache,
+  fetchFromApi,
+  markApiCacheStale,
+  notifyDataSynced,
+} from '../../services/api';
+import { flushSyncQueue, subscribeSyncState, triggerServerWakeAndSync } from '../../services/syncQueue';
 
 export default function SettingsScreen() {
   const { colors, themeMode, setThemeMode } = useTheme();
@@ -136,7 +142,7 @@ export default function SettingsScreen() {
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     } catch {}
-    clearApiCache();
+    clearApiCache(undefined, true);
     setCacheCleared(true);
     setTimeout(() => setCacheCleared(false), 2500);
   };
@@ -163,7 +169,18 @@ export default function SettingsScreen() {
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch {}
-    const result = await flushSyncQueue(getApiBaseUrl, () => clearApiCache());
+    await triggerServerWakeAndSync(
+      getApiBaseUrl,
+      () => {
+        markApiCacheStale();
+        notifyDataSynced();
+      },
+      true,
+    );
+    const result = await flushSyncQueue(getApiBaseUrl, () => {
+      markApiCacheStale();
+      notifyDataSynced();
+    });
     if (result.remaining === 0) {
       Alert.alert(
         'Cloud Sync Complete',

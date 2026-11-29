@@ -1,7 +1,15 @@
 import { Platform, NativeModules } from 'react-native';
 import Constants from 'expo-constants';
+import { File, Paths } from 'expo-file-system';
 import { enqueueMutation } from './syncQueue';
 import { appStorage } from './storage';
+import {
+  getServerStatus,
+  markServerOffline,
+  markServerOnline,
+  wakeUpServer,
+} from './serverStatus';
+import { applyOptimisticMutationToCache } from './localOptimisticStore';
 
 const AUTH_TOKEN_KEY = 'auth_token';
 let unauthorizedHandler: (() => void) | null = null;
@@ -58,23 +66,124 @@ export function getApiBaseUrl(): string {
   return 'http://localhost:3001';
 }
 
-// Fast in-memory cache for Stale-While-Revalidate (0ms tab switching)
+// Persistent + in-memory cache for Stale-While-Revalidate (0ms launch & tab switching)
 interface CacheEntry<T> {
   data: T;
   timestamp: number;
 }
 const apiCache = new Map<string, CacheEntry<any>>();
 const CACHE_TTL_MS = 20000; // 20 seconds freshness window
+let activeCacheUserId: string | null = null;
+const inFlightRevalidations = new Set<string>();
+const dataSyncListeners = new Set<() => void>();
 
-export function clearApiCache(endpointPrefix?: string) {
+export function subscribeDataSync(listener: () => void): () => void {
+  dataSyncListeners.add(listener);
+  return () => {
+    dataSyncListeners.delete(listener);
+  };
+}
+
+export function notifyDataSynced() {
+  dataSyncListeners.forEach((listener) => {
+    try {
+      listener();
+    } catch {}
+  });
+}
+
+function getCacheStorageKey(userId: string) {
+  return `finledger_api_cache_v1_${userId}`;
+}
+
+function getNativeCacheFile(userId: string): File {
+  return new File(Paths.document, `finledger-api-cache-${userId}.json`);
+}
+
+async function persistCacheToDisk() {
+  if (!activeCacheUserId) return;
+  try {
+    const serialized = JSON.stringify(Object.fromEntries(apiCache.entries()));
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        window.localStorage.setItem(getCacheStorageKey(activeCacheUserId), serialized);
+      }
+      return;
+    }
+    const file = getNativeCacheFile(activeCacheUserId);
+    file.write(serialized);
+  } catch {
+    // Keep in-memory cache even if disk persistence fails
+  }
+}
+
+export async function hydrateApiCache(userId: string): Promise<void> {
+  if (!userId) return;
+  if (activeCacheUserId === userId && apiCache.size > 0) return;
+  activeCacheUserId = userId;
+  apiCache.clear();
+
+  try {
+    let raw: string | null = null;
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.localStorage) {
+        raw = window.localStorage.getItem(getCacheStorageKey(userId));
+      }
+    } else {
+      const file = getNativeCacheFile(userId);
+      if (file.exists) {
+        raw = await file.text();
+      }
+    }
+
+    if (raw) {
+      const parsed = JSON.parse(raw) as Record<string, CacheEntry<any>>;
+      for (const [k, v] of Object.entries(parsed)) {
+        if (v && typeof v === 'object' && 'data' in v) {
+          apiCache.set(k, { data: v.data, timestamp: Number(v.timestamp) || 0 });
+        }
+      }
+    }
+  } catch {
+    // Ignore corrupt cache files
+  }
+}
+
+export function markApiCacheStale(endpointPrefix?: string) {
+  for (const [key, entry] of apiCache.entries()) {
+    if (!endpointPrefix || key.includes(endpointPrefix)) {
+      apiCache.set(key, { ...entry, timestamp: 0 });
+    }
+  }
+  void persistCacheToDisk();
+}
+
+export function clearApiCache(endpointPrefix?: string, clearDisk = false) {
   if (!endpointPrefix) {
     apiCache.clear();
+    if (clearDisk && activeCacheUserId) {
+      const uid = activeCacheUserId;
+      activeCacheUserId = null;
+      try {
+        if (Platform.OS === 'web') {
+          if (typeof window !== 'undefined' && window.localStorage) {
+            window.localStorage.removeItem(getCacheStorageKey(uid));
+          }
+        } else {
+          const file = getNativeCacheFile(uid);
+          if (file.exists) file.delete();
+        }
+      } catch {}
+    }
     return;
   }
   for (const key of apiCache.keys()) {
     if (key.includes(endpointPrefix)) {
       apiCache.delete(key);
     }
+  }
+  if (clearDisk) {
+    void persistCacheToDisk();
   }
 }
 
@@ -119,14 +228,53 @@ export async function fetchFromApi<T>(
   const baseUrl = getApiBaseUrl();
   const url = `${baseUrl}${endpoint}`;
   const timeoutMs = options?.timeoutMs || DEFAULT_API_TIMEOUT_MS;
+  const isAuthCredentialRoute = endpoint === '/auth/login' || endpoint === '/auth/register';
+  const isHealthRoute = endpoint === '/health';
+  const isUserAuthCheck = endpoint === '/auth/me';
 
-  // If GET and cached and fresh, return cached data immediately
   const cacheKey = `${method}:${endpoint}`;
-  if (method === 'GET' && !options?.skipCache) {
-    const cached = apiCache.get(cacheKey);
-    if (cached && Date.now() - cached.timestamp < CACHE_TTL_MS) {
-      return cached.data as T;
+  const cached = method === 'GET' ? apiCache.get(cacheKey) : undefined;
+
+  // 1. Instant local-first read: return cached data immediately on launch/tab switch,
+  //    and revalidate in background when server is online (or wake server if asleep).
+  if (method === 'GET' && !options?.skipCache && !isHealthRoute && !isUserAuthCheck && cached) {
+    const isFresh = Date.now() - cached.timestamp < CACHE_TTL_MS;
+    if (!isFresh) {
+      if (getServerStatus() === 'online' && !inFlightRevalidations.has(cacheKey)) {
+        inFlightRevalidations.add(cacheKey);
+        void fetchFromApi<T>(endpoint, { ...options, skipCache: true })
+          .then(() => notifyDataSynced())
+          .catch(() => {})
+          .finally(() => {
+            inFlightRevalidations.delete(cacheKey);
+          });
+      } else if (getServerStatus() !== 'online') {
+        void wakeUpServer(getApiBaseUrl, {
+          onOnline: () => {
+            markApiCacheStale();
+            notifyDataSynced();
+          },
+        });
+      }
     }
+    return cached.data as T;
+  }
+
+  // 2. If server is waking up or offline, queue mutations immediately (0ms) & update local cache
+  if (isQueueableMutation(method, endpoint) && getServerStatus() !== 'online') {
+    const bodyStr = typeof options?.body === 'string' ? options.body : undefined;
+    const queued = await enqueueMutation({
+      endpoint,
+      method,
+      body: bodyStr,
+      headers: options?.headers as Record<string, string> | undefined,
+    });
+    applyOptimisticMutationToCache(apiCache, endpoint, method, bodyStr, queued.id);
+    void persistCacheToDisk();
+    notifyDataSynced();
+    void wakeUpServer(getApiBaseUrl);
+    const parsedBody = bodyStr ? JSON.parse(bodyStr) : {};
+    return { ...parsedBody, id: queued.id, _queuedOffline: true } as T;
   }
 
   // AbortController to prevent hanging TCP connections
@@ -135,7 +283,6 @@ export async function fetchFromApi<T>(
     controller.abort();
   }, timeoutMs);
 
-  const isAuthCredentialRoute = endpoint === '/auth/login' || endpoint === '/auth/register';
   const existingHeaders = (options?.headers || {}) as Record<string, string>;
   let authHeaders: Record<string, string> = {};
   if (!isAuthCredentialRoute && !existingHeaders.Authorization && !existingHeaders.authorization) {
@@ -161,18 +308,28 @@ export async function fetchFromApi<T>(
     if (!res.ok) {
       const errorText = await res.text();
       if (res.status === 401 && !isAuthCredentialRoute) {
-        apiCache.clear();
+        clearApiCache(undefined, true);
         unauthorizedHandler?.();
       }
       throw new HttpStatusError(extractApiErrorMessage(errorText, res.status), res.status);
     }
 
     const data = await res.json();
+    markServerOnline();
 
-    if (method === 'GET') {
+    if (method === 'GET' && !isHealthRoute && !isUserAuthCheck) {
       apiCache.set(cacheKey, { data, timestamp: Date.now() });
-    } else {
-      apiCache.clear();
+      void persistCacheToDisk();
+    } else if (method !== 'GET' && !isAuthCredentialRoute) {
+      applyOptimisticMutationToCache(
+        apiCache,
+        endpoint,
+        method,
+        typeof options?.body === 'string' ? options.body : undefined,
+        data?.id,
+      );
+      markApiCacheStale();
+      notifyDataSynced();
     }
 
     return data as T;
@@ -182,10 +339,14 @@ export async function fetchFromApi<T>(
     const isClientHttpError =
       error instanceof HttpStatusError && error.status >= 400 && error.status < 500;
 
+    if (!isClientHttpError) {
+      markServerOffline();
+    }
+
     if (method === 'GET' && !isClientHttpError) {
       const stale = apiCache.get(cacheKey);
       if (stale) {
-        console.warn(`[Network] Offline/timeout for ${endpoint}, using stale cache.`);
+        console.warn(`[Network] Offline/timeout for ${endpoint}, using local cache.`);
         return stale.data as T;
       }
     }
@@ -200,7 +361,9 @@ export async function fetchFromApi<T>(
         body: bodyStr,
         headers: options?.headers as Record<string, string> | undefined,
       });
-      apiCache.clear();
+      applyOptimisticMutationToCache(apiCache, endpoint, method, bodyStr, queued.id);
+      void persistCacheToDisk();
+      notifyDataSynced();
       const parsedBody = bodyStr ? JSON.parse(bodyStr) : {};
       return { ...parsedBody, id: queued.id, _queuedOffline: true } as T;
     }

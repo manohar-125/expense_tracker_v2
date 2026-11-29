@@ -26,6 +26,8 @@ import { investmentService } from '../../services/investmentService';
 import { HierarchicalCategoryPicker } from '../../components/HierarchicalCategoryPicker';
 import { CelebrationToast } from '../../components/CelebrationToast';
 import { SignInPromptCard } from '../../components/SignInPromptCard';
+import { ServerSyncBanner } from '../../components/ServerSyncBanner';
+import { subscribeDataSync } from '../../services/api';
 import {
   CalendarDatePickerModal,
   formatReadableDate,
@@ -118,6 +120,12 @@ export default function AddScreen() {
       loadCategories();
     }, [loadCategories]),
   );
+
+  useEffect(() => {
+    return subscribeDataSync(() => {
+      loadCategories();
+    });
+  }, [loadCategories]);
 
   const promptSignIn = () => {
     Alert.alert(
@@ -259,6 +267,9 @@ export default function AddScreen() {
       keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
     >
       {/* Classical 3-Way Mode Switcher */}
+      <View style={{ paddingHorizontal: 14, paddingTop: 6 }}>
+        <ServerSyncBanner />
+      </View>
       {!authLoading && !isAuthenticated ? (
         <View style={{ paddingHorizontal: 14, paddingTop: 10 }}>
           <SignInPromptCard

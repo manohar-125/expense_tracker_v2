@@ -19,10 +19,12 @@ import { categoryService } from '../../services/categoryService';
 import { MonthScroller } from '../../components/MonthScroller';
 import { CategoryIcon } from '../../components/CategoryIcon';
 import { SignInPromptCard } from '../../components/SignInPromptCard';
+import { ServerSyncBanner } from '../../components/ServerSyncBanner';
 import { theme } from '../../theme/colors';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
-import { clearApiCache } from '../../services/api';
+import { getApiBaseUrl, markApiCacheStale, subscribeDataSync } from '../../services/api';
+import { triggerServerWakeAndSync } from '../../services/syncQueue';
 import { Category, SavedEntry } from '@expense-tracker/shared';
 
 const FlatList = RNFlatList as any;
@@ -106,12 +108,21 @@ export default function ExpensesScreen() {
     }, [loadCategories, loadData]),
   );
 
+  useEffect(() => {
+    return subscribeDataSync(() => {
+      loadCategories();
+      void loadData();
+    });
+  }, [loadCategories, loadData]);
+
   const onRefresh = async () => {
     setRefreshing(true);
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch { }
-    clearApiCache();
+    markApiCacheStale();
+    await triggerServerWakeAndSync(getApiBaseUrl, undefined, true);
+    loadCategories();
     await loadData();
     setRefreshing(false);
   };
@@ -395,6 +406,9 @@ export default function ExpensesScreen() {
       </View>
 
       {/* Main Ledger List */}
+      <View style={{ paddingHorizontal: 14, paddingTop: 6 }}>
+        <ServerSyncBanner />
+      </View>
       {!authLoading && !isAuthenticated ? (
         <View style={{ padding: 14 }}>
           <SignInPromptCard

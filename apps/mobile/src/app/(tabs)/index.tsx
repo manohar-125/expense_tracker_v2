@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -18,13 +18,15 @@ import { MonthScroller } from '../../components/MonthScroller';
 import { BudgetGauge } from '../../components/BudgetGauge';
 import { BudgetPlannerSheet } from '../../components/BudgetPlannerSheet';
 import { SignInPromptCard } from '../../components/SignInPromptCard';
+import { ServerSyncBanner } from '../../components/ServerSyncBanner';
 import { theme } from '../../theme/colors';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { expenseService, ExpenseItem } from '../../features/expenses/expenseService';
 import { categoryService } from '../../services/categoryService';
 import { investmentService } from '../../services/investmentService';
-import { clearApiCache } from '../../services/api';
+import { getApiBaseUrl, markApiCacheStale, subscribeDataSync } from '../../services/api';
+import { triggerServerWakeAndSync } from '../../services/syncQueue';
 import {
   Category,
   ExpenseSummary,
@@ -89,12 +91,19 @@ export default function HomeScreen() {
     }, [loadData]),
   );
 
+  useEffect(() => {
+    return subscribeDataSync(() => {
+      void loadData();
+    });
+  }, [loadData]);
+
   const onRefresh = async () => {
     setRefreshing(true);
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch { }
-    clearApiCache();
+    markApiCacheStale();
+    await triggerServerWakeAndSync(getApiBaseUrl, undefined, true);
     await loadData();
     setRefreshing(false);
   };
@@ -220,6 +229,7 @@ export default function HomeScreen() {
         </View>
       ) : (
         <View style={styles.body}>
+          <ServerSyncBanner />
           {!isAuthenticated ? (
             <SignInPromptCard
               title="Welcome to Personal Finance Book"

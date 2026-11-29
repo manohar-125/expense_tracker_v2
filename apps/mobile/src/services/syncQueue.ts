@@ -1,6 +1,7 @@
 import { Platform, AppState, AppStateStatus } from 'react-native';
 import { File, Paths } from 'expo-file-system';
 import { appStorage } from './storage';
+import { markServerOffline, markServerOnline, wakeUpServer } from './serverStatus';
 
 export const SYNC_INTERVAL_MS = 3 * 60 * 60 * 1000; // 3 hours
 const WEB_STORAGE_KEY = 'finledger_sync_queue_v1';
@@ -189,13 +190,16 @@ export async function flushSyncQueue(
 
         // Drop item on success or non-retryable 4xx validation error
         if (res.ok || (res.status >= 400 && res.status < 500)) {
+          markServerOnline();
           synced++;
         } else {
+          markServerOffline();
           remaining.push(...queue.slice(i));
           break;
         }
       } catch {
         clearTimeout(timer);
+        markServerOffline();
         remaining.push(...queue.slice(i));
         break;
       }
@@ -218,24 +222,38 @@ export async function flushSyncQueue(
   return { synced, remaining: remaining.length };
 }
 
+export async function triggerServerWakeAndSync(
+  getBaseUrl: () => string,
+  onSyncedOrOnline?: () => void,
+  forceWake = false,
+): Promise<boolean> {
+  const online = await wakeUpServer(getBaseUrl, { force: forceWake });
+  if (!online) return false;
+  const res = await flushSyncQueue(getBaseUrl, onSyncedOrOnline);
+  if (res.synced === 0) {
+    onSyncedOrOnline?.();
+  }
+  return true;
+}
+
 export function startAutoSync(getBaseUrl: () => string, onFlushed?: () => void): () => void {
   if (autoSyncStarted) {
     return () => {};
   }
   autoSyncStarted = true;
 
-  // Initial flush on launch
-  void flushSyncQueue(getBaseUrl, onFlushed);
+  // Wake Render server in background on launch, then flush queued mutations and refresh UI
+  void triggerServerWakeAndSync(getBaseUrl, onFlushed, true);
 
   // Periodic sync every 3 hours
   const intervalId = setInterval(() => {
-    void flushSyncQueue(getBaseUrl, onFlushed);
+    void triggerServerWakeAndSync(getBaseUrl, onFlushed, true);
   }, SYNC_INTERVAL_MS);
 
-  // Also flush when app returns to foreground
+  // Also wake server and flush when app returns to foreground
   const appStateSub = AppState.addEventListener('change', (nextState: AppStateStatus) => {
     if (nextState === 'active') {
-      void flushSyncQueue(getBaseUrl, onFlushed);
+      void triggerServerWakeAndSync(getBaseUrl, onFlushed, true);
     }
   });
 

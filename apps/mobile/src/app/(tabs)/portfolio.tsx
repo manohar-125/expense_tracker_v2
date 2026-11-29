@@ -1,4 +1,4 @@
-import { useState, useCallback } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -23,11 +23,14 @@ import * as Haptics from 'expo-haptics';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { SignInPromptCard } from '../../components/SignInPromptCard';
+import { ServerSyncBanner } from '../../components/ServerSyncBanner';
 import {
   CalendarDatePickerModal,
   formatReadableDate,
 } from '../../components/CalendarDatePickerModal';
 import { investmentService } from '../../services/investmentService';
+import { getApiBaseUrl, markApiCacheStale, subscribeDataSync } from '../../services/api';
+import { triggerServerWakeAndSync } from '../../services/syncQueue';
 import { Investment, InvestmentSummary } from '@expense-tracker/shared';
 
 const FlatList = RNFlatList as any;
@@ -137,11 +140,19 @@ export default function PortfolioScreen() {
     }, [loadData]),
   );
 
+  useEffect(() => {
+    return subscribeDataSync(() => {
+      void loadData();
+    });
+  }, [loadData]);
+
   const onRefresh = async () => {
     setRefreshing(true);
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch {}
+    markApiCacheStale();
+    await triggerServerWakeAndSync(getApiBaseUrl, undefined, true);
     await loadData();
     setRefreshing(false);
   };
@@ -210,6 +221,9 @@ export default function PortfolioScreen() {
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
       {/* Top Ledger Header Card */}
+      <View style={{ paddingHorizontal: 14, paddingTop: 6 }}>
+        <ServerSyncBanner />
+      </View>
       <View style={[styles.headerCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
         <View style={styles.headerTopRow}>
           <View>

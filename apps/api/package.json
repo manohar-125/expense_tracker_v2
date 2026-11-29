@@ -8,7 +8,8 @@
     "start:dev": "node --watch dist/main.js",
     "prisma:generate": "prisma generate",
     "prisma:push": "prisma db push",
-    "db:migrate-ownership": "node prisma/migrate-user-ownership.js"
+    "db:migrate-ownership": "node prisma/migrate-user-ownership.js",
+    "db:refine-categories": "node prisma/refine-categories.js"
   },
   "dependencies": {
     "@nestjs/common": "^11.2.3",

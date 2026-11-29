@@ -18,6 +18,7 @@ import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { theme } from '../theme/colors';
 import { expenseService } from '../features/expenses/expenseService';
+import { subscribeDataSync } from '../services/api';
 import { ExpenseSummary, CategoryBreakdown, SubCategoryBreakdown } from '@expense-tracker/shared';
 
 export default function ReportsScreen() {
@@ -52,6 +53,12 @@ export default function ReportsScreen() {
 
   useEffect(() => {
     loadReport();
+  }, [loadReport]);
+
+  useEffect(() => {
+    return subscribeDataSync(() => {
+      void loadReport();
+    });
   }, [loadReport]);
 
   const toggleCategory = (catId: string) => {
@@ -214,7 +221,7 @@ export default function ReportsScreen() {
 
               {summary!.categoryBreakdown.map((cat: CategoryBreakdown) => {
                 const isExpanded = !!expandedCats[cat.id];
-                const catColor = colors.accent;
+                const catColor = cat.color || colors.accent;
                 return (
                   <View
                     key={cat.id}
