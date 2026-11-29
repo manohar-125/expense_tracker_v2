@@ -3,7 +3,6 @@ import { JwtModule } from '@nestjs/jwt';
 import { AuthService } from './auth.service';
 import { AuthController } from './auth.controller';
 import { JwtAuthGuard } from './jwt-auth.guard';
-import { PrismaService } from '../prisma.service';
 import { CategoriesModule } from '../categories/categories.module';
 
 @Module({
@@ -14,8 +13,8 @@ import { CategoriesModule } from '../categories/categories.module';
       signOptions: { expiresIn: (process.env.JWT_EXPIRES_IN || '30d') as any },
     }),
   ],
-  providers: [AuthService, PrismaService, JwtAuthGuard],
+  providers: [AuthService, JwtAuthGuard],
   controllers: [AuthController],
-  exports: [AuthService, JwtModule, JwtAuthGuard, PrismaService],
+  exports: [AuthService, JwtModule, JwtAuthGuard],
 })
 export class AuthModule {}
