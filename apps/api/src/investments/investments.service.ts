@@ -203,13 +203,34 @@ export class InvestmentsService {
 
   async update(userId: string, id: string, dto: UpdateInvestmentDto) {
     await this.findOne(userId, id);
-    const data: any = { ...dto };
-    delete data.userId;
-    if (dto.investedAmount !== undefined) data.investedAmount = Number(dto.investedAmount);
-    if (dto.currentValue !== undefined) data.currentValue = Number(dto.currentValue);
-    if (dto.interestOrRate !== undefined) data.interestOrRate = Number(dto.interestOrRate);
-    if (dto.investedDate) data.investedDate = this.parseValidDate(dto.investedDate, 'investedDate');
-    if (dto.maturityDate) data.maturityDate = this.parseValidDate(dto.maturityDate, 'maturityDate');
+    const data: Record<string, any> = {};
+    if (dto.assetType !== undefined) data.assetType = dto.assetType.toUpperCase();
+    if (dto.platformName !== undefined) data.platformName = dto.platformName.trim();
+    if (dto.planName !== undefined) {
+      if (!dto.planName.trim()) throw new BadRequestException('Plan name is required');
+      data.planName = dto.planName.trim();
+    }
+    if (dto.investedAmount !== undefined) {
+      const amt = Number(dto.investedAmount);
+      if (isNaN(amt) || amt <= 0) throw new BadRequestException('Invested amount must be positive');
+      data.investedAmount = amt;
+    }
+    if (dto.currentValue !== undefined) {
+      data.currentValue = dto.currentValue === null ? null : Number(dto.currentValue);
+    }
+    if (dto.interestOrRate !== undefined) {
+      data.interestOrRate = dto.interestOrRate === null ? null : Number(dto.interestOrRate);
+    }
+    if (dto.unitLabel !== undefined) data.unitLabel = dto.unitLabel?.trim() || null;
+    if (dto.investedDate !== undefined) {
+      data.investedDate = this.parseValidDate(dto.investedDate, 'investedDate');
+    }
+    if (dto.maturityDate !== undefined) {
+      data.maturityDate = dto.maturityDate
+        ? this.parseValidDate(dto.maturityDate, 'maturityDate')
+        : null;
+    }
+    if (dto.notes !== undefined) data.notes = dto.notes?.trim() || null;
 
     return this.prisma.investment.update({
       where: { id },

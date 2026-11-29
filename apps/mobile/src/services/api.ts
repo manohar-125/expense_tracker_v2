@@ -3,7 +3,7 @@ import Constants from 'expo-constants';
 import { enqueueMutation } from './syncQueue';
 import { appStorage } from './storage';
 
-const AUTH_TOKEN_KEY = '@auth_token';
+const AUTH_TOKEN_KEY = 'auth_token';
 let unauthorizedHandler: (() => void) | null = null;
 
 export function setUnauthorizedHandler(handler: (() => void) | null) {

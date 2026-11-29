@@ -51,13 +51,11 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
     } catch { }
     if (onSelectCategory) onSelectCategory(cat.id);
 
-    // Auto-select first or "General" sub-category if current selection doesn't belong
+    // Auto-select first or "General" sub-category, or clear stale selection if none exist
     const subs = cat.subCategories || [];
     const general = subs.find((s) => s.name.toLowerCase() === 'general');
     const targetSubId = general ? general.id : subs.length > 0 ? subs[0].id : null;
-    if (targetSubId && onSelectSubCategory) {
-      onSelectSubCategory(targetSubId);
-    }
+    onSelectSubCategory?.(targetSubId || '');
     if (onSelect) {
       onSelect(cat.id, targetSubId);
     }
@@ -87,7 +85,7 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
       if (onCategoryAdded) {
         onCategoryAdded();
       }
-      onSelectSubCategory(created.id);
+      onSelectSubCategory?.(created.id);
     } catch (e) {
       console.error('Failed to create subcategory', e);
     } finally {

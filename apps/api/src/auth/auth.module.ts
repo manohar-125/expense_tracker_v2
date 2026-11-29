@@ -11,7 +11,7 @@ import { CategoriesModule } from '../categories/categories.module';
     CategoriesModule,
     JwtModule.register({
       secret: process.env.JWT_SECRET || 'secretKey',
-      signOptions: { expiresIn: '7d' },
+      signOptions: { expiresIn: (process.env.JWT_EXPIRES_IN || '30d') as any },
     }),
   ],
   providers: [AuthService, PrismaService, JwtAuthGuard],

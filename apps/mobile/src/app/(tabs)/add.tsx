@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import {
   View,
   Text,
@@ -13,7 +13,7 @@ import {
 } from 'react-native';
 
 const KeyboardAvoidingView = RNKeyboardAvoidingView as any;
-import { useRouter } from 'expo-router';
+import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Category, AssetType } from '@expense-tracker/shared';
@@ -41,7 +41,7 @@ const PLATFORM_PRESETS = ['Zerodha', 'Groww', 'HDFC Bank', 'SBI', 'MMTC-PAMP', '
 
 export default function AddScreen() {
   const router = useRouter();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const [mode, setMode] = useState<'expense' | 'saved' | 'investment'>('expense');
 
@@ -76,7 +76,7 @@ export default function AddScreen() {
   const [celebrationTitle, setCelebrationTitle] = useState('');
   const [monthlySavedTotal, setMonthlySavedTotal] = useState(0);
 
-  const loadCategories = React.useCallback(() => {
+  const loadCategories = useCallback(() => {
     if (!isAuthenticated || !user?.id) {
       setCategories([]);
       setSavedCategoryId('');
@@ -101,6 +101,12 @@ export default function AddScreen() {
   useEffect(() => {
     loadCategories();
   }, [loadCategories]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadCategories();
+    }, [loadCategories]),
+  );
 
   const promptSignIn = () => {
     Alert.alert(

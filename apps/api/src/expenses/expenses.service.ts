@@ -82,7 +82,7 @@ export class ExpensesService {
       ...exp,
       categoryName: exp.category?.name || 'Uncategorized',
       categoryIcon: exp.category?.icon || 'folder',
-      categoryColor: exp.category?.color || '#6366f1',
+      categoryColor: exp.category?.color || '#6F4E37',
       subCategoryName: exp.subCategory?.name || 'General',
       vendorName: exp.vendor?.name || null,
     }));
@@ -102,7 +102,7 @@ export class ExpensesService {
       ...expense,
       categoryName: expense.category?.name || 'Uncategorized',
       categoryIcon: expense.category?.icon || 'folder',
-      categoryColor: expense.category?.color || '#6366f1',
+      categoryColor: expense.category?.color || '#6F4E37',
       subCategoryName: expense.subCategory?.name || 'General',
       vendorName: expense.vendor?.name || null,
     };
@@ -113,25 +113,31 @@ export class ExpensesService {
     data: {
       expenseDate: string;
       categoryId: string;
-      subCategoryId?: string;
+      subCategoryId?: string | null;
       amount: number;
-      description?: string;
-      vendorId?: string;
+      description?: string | null;
+      vendorId?: string | null;
       paymentMethod: string;
       paymentStatus?: string;
-      billNumber?: string;
-      notes?: string;
+      billNumber?: string | null;
+      notes?: string | null;
     },
   ) {
+    const cleanSubCategoryId = data.subCategoryId || undefined;
+    const cleanVendorId = data.vendorId || null;
+
     await this.validateOwnership(userId, {
       categoryId: data.categoryId,
-      subCategoryId: data.subCategoryId,
-      vendorId: data.vendorId,
+      subCategoryId: cleanSubCategoryId,
+      vendorId: cleanVendorId,
     });
 
     const cleanAmount = this.roundCurrency(Number(data.amount) || 0);
+    if (cleanAmount <= 0) {
+      throw new BadRequestException('Amount must be positive');
+    }
 
-    let subCategoryId = data.subCategoryId;
+    let subCategoryId = cleanSubCategoryId;
     if (!subCategoryId) {
       const generalSub = await this.prisma.subCategory.findFirst({
         where: { userId, categoryId: data.categoryId, name: 'General', deletedAt: null },
@@ -142,16 +148,16 @@ export class ExpensesService {
     return this.prisma.expense.create({
       data: {
         userId,
-        expenseDate: data.expenseDate,
+        expenseDate: data.expenseDate || new Date().toISOString().slice(0, 10),
         categoryId: data.categoryId,
-        subCategoryId,
+        subCategoryId: subCategoryId || null,
         amount: cleanAmount,
-        description: data.description,
-        vendorId: data.vendorId,
+        description: data.description || null,
+        vendorId: cleanVendorId,
         paymentMethod: data.paymentMethod || 'UPI / GPay / PhonePe',
         paymentStatus: data.paymentStatus || 'Paid',
-        billNumber: data.billNumber,
-        notes: data.notes,
+        billNumber: data.billNumber || null,
+        notes: data.notes || null,
       },
       include: {
         category: { select: { id: true, name: true, icon: true, color: true } },
@@ -166,27 +172,43 @@ export class ExpensesService {
     data: {
       expenseDate?: string;
       categoryId?: string;
-      subCategoryId?: string;
+      subCategoryId?: string | null;
       amount?: number;
-      description?: string;
-      vendorId?: string;
+      description?: string | null;
+      vendorId?: string | null;
       paymentMethod?: string;
       paymentStatus?: string;
-      billNumber?: string;
-      notes?: string;
+      billNumber?: string | null;
+      notes?: string | null;
     },
   ) {
     const existing = await this.findOne(userId, id);
+    const cleanSubCategoryId =
+      data.subCategoryId === undefined ? undefined : data.subCategoryId || null;
+    const cleanVendorId =
+      data.vendorId === undefined ? undefined : data.vendorId || null;
+
     await this.validateOwnership(userId, {
       categoryId: data.categoryId || existing.categoryId,
-      subCategoryId: data.subCategoryId,
-      vendorId: data.vendorId,
+      subCategoryId: cleanSubCategoryId,
+      vendorId: cleanVendorId,
     });
 
-    const updateData: any = { ...data };
+    const updateData: Record<string, any> = {};
+    if (data.expenseDate !== undefined) updateData.expenseDate = data.expenseDate;
+    if (data.categoryId !== undefined) updateData.categoryId = data.categoryId;
+    if (cleanSubCategoryId !== undefined) updateData.subCategoryId = cleanSubCategoryId;
     if (data.amount !== undefined) {
-      updateData.amount = this.roundCurrency(Number(data.amount) || 0);
+      const cleanAmount = this.roundCurrency(Number(data.amount) || 0);
+      if (cleanAmount <= 0) throw new BadRequestException('Amount must be positive');
+      updateData.amount = cleanAmount;
     }
+    if (data.description !== undefined) updateData.description = data.description || null;
+    if (cleanVendorId !== undefined) updateData.vendorId = cleanVendorId;
+    if (data.paymentMethod !== undefined) updateData.paymentMethod = data.paymentMethod;
+    if (data.paymentStatus !== undefined) updateData.paymentStatus = data.paymentStatus;
+    if (data.billNumber !== undefined) updateData.billNumber = data.billNumber || null;
+    if (data.notes !== undefined) updateData.notes = data.notes || null;
 
     return this.prisma.expense.update({
       where: { id },
@@ -270,7 +292,7 @@ export class ExpensesService {
           id: catId,
           name: cat?.name || 'Other',
           icon: cat?.icon || 'folder',
-          color: cat?.color || '#6366f1',
+          color: cat?.color || '#6F4E37',
           budgetLimit: cat?.monthlyBudgetLimit || 0,
           amount: 0,
           count: 0,

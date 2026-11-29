@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, useCallback, ReactNode } from 'react';
 import { authService, AuthUser } from '../services/authService';
 import { clearApiCache, getApiBaseUrl, setUnauthorizedHandler } from '../services/api';
 import { flushSyncQueue } from '../services/syncQueue';

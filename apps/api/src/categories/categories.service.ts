@@ -224,9 +224,17 @@ export class CategoriesService {
     },
   ) {
     await this.findOne(userId, id);
+    const updateData: Record<string, any> = {};
+    if (data.name !== undefined) updateData.name = data.name.trim();
+    if (data.icon !== undefined) updateData.icon = data.icon;
+    if (data.color !== undefined) updateData.color = data.color;
+    if (data.monthlyBudgetLimit !== undefined) updateData.monthlyBudgetLimit = data.monthlyBudgetLimit;
+    if (data.isArchived !== undefined) updateData.isArchived = data.isArchived;
+    if (data.sortOrder !== undefined) updateData.sortOrder = data.sortOrder;
+
     return this.prisma.category.update({
       where: { id },
-      data,
+      data: updateData,
     });
   }
 
@@ -309,9 +317,16 @@ export class CategoriesService {
   ) {
     const existing = await this.prisma.subCategory.findFirst({ where: { id, userId, deletedAt: null } });
     if (!existing) throw new NotFoundException('Sub-category not found');
+    const updateData: Record<string, any> = {};
+    if (data.name !== undefined) updateData.name = data.name.trim();
+    if (data.icon !== undefined) updateData.icon = data.icon;
+    if (data.color !== undefined) updateData.color = data.color;
+    if (data.isArchived !== undefined) updateData.isArchived = data.isArchived;
+    if (data.sortOrder !== undefined) updateData.sortOrder = data.sortOrder;
+
     return this.prisma.subCategory.update({
       where: { id },
-      data,
+      data: updateData,
     });
   }
 

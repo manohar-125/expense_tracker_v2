@@ -12,8 +12,8 @@ export interface AuthResponse {
   token: string;
 }
 
-const TOKEN_KEY = '@auth_token';
-const USER_KEY = '@auth_user';
+export const AUTH_TOKEN_KEY = 'auth_token';
+export const AUTH_USER_KEY = 'auth_user';
 
 export const authService = {
   async register(email: string, password: string): Promise<AuthResponse> {
@@ -22,8 +22,8 @@ export const authService = {
       body: JSON.stringify({ email: email.trim(), password }),
     });
     if (res.token) {
-      await appStorage.setItem(TOKEN_KEY, res.token);
-      await appStorage.setItem(USER_KEY, JSON.stringify(res.user));
+      await appStorage.setItem(AUTH_TOKEN_KEY, res.token);
+      await appStorage.setItem(AUTH_USER_KEY, JSON.stringify(res.user));
     }
     return res;
   },
@@ -34,18 +34,18 @@ export const authService = {
       body: JSON.stringify({ email: email.trim(), password }),
     });
     if (res.token) {
-      await appStorage.setItem(TOKEN_KEY, res.token);
-      await appStorage.setItem(USER_KEY, JSON.stringify(res.user));
+      await appStorage.setItem(AUTH_TOKEN_KEY, res.token);
+      await appStorage.setItem(AUTH_USER_KEY, JSON.stringify(res.user));
     }
     return res;
   },
 
   async getStoredToken(): Promise<string | null> {
-    return appStorage.getItem(TOKEN_KEY);
+    return appStorage.getItem(AUTH_TOKEN_KEY);
   },
 
   async getStoredUser(): Promise<AuthUser | null> {
-    const str = await appStorage.getItem(USER_KEY);
+    const str = await appStorage.getItem(AUTH_USER_KEY);
     if (!str) return null;
     try {
       return JSON.parse(str);
@@ -64,7 +64,7 @@ export const authService = {
           Authorization: `Bearer ${token}`,
         },
       });
-      await appStorage.setItem(USER_KEY, JSON.stringify(user));
+      await appStorage.setItem(AUTH_USER_KEY, JSON.stringify(user));
       return user;
     } catch (error: any) {
       if (error?.status === 401) {
@@ -76,7 +76,7 @@ export const authService = {
   },
 
   async logout(): Promise<void> {
-    await appStorage.removeItem(TOKEN_KEY);
-    await appStorage.removeItem(USER_KEY);
+    await appStorage.removeItem(AUTH_TOKEN_KEY);
+    await appStorage.removeItem(AUTH_USER_KEY);
   },
 };

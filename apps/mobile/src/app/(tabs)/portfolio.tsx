@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,7 +10,6 @@ import {
   Modal,
   Alert,
   ActivityIndicator,
-  ScrollView,
   Platform,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
@@ -20,7 +19,7 @@ import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { SignInPromptCard } from '../../components/SignInPromptCard';
 import { investmentService } from '../../services/investmentService';
-import { Investment, InvestmentSummary, AssetType } from '@expense-tracker/shared';
+import { Investment, InvestmentSummary } from '@expense-tracker/shared';
 
 const FlatList = RNFlatList as any;
 const RefreshControl = RNRefreshControl as any;
@@ -53,7 +52,7 @@ function formatHoldingPeriod(dateStr: string | Date): string {
 
 export default function PortfolioScreen() {
   const router = useRouter();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
 
   const [loading, setLoading] = useState(true);
@@ -405,7 +404,11 @@ export default function PortfolioScreen() {
         windowSize={5}
         removeClippedSubviews={Platform.OS === 'android'}
         ListEmptyComponent={
-          !authLoading && !isAuthenticated ? (
+          loading || authLoading ? (
+            <View style={styles.emptyContainer}>
+              <ActivityIndicator size="large" color={colors.primary} />
+            </View>
+          ) : !isAuthenticated ? (
             <SignInPromptCard
               title="Portfolio Locked"
               subtitle="Sign in from Settings to track your personal gold, stocks, bonds, and FDs."

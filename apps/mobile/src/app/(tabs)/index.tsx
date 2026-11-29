@@ -1,4 +1,4 @@
-import React, { useState, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import {
   View,
   Text,
@@ -22,14 +22,12 @@ import { theme } from '../../theme/colors';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import { expenseService, ExpenseItem } from '../../features/expenses/expenseService';
-import { savingsService } from '../../services/savingsService';
 import { categoryService } from '../../services/categoryService';
 import { investmentService } from '../../services/investmentService';
 import { clearApiCache } from '../../services/api';
 import {
   Category,
   ExpenseSummary,
-  SavedEntry,
   CategoryBreakdown,
   InvestmentSummary,
 } from '@expense-tracker/shared';
@@ -38,14 +36,13 @@ const RefreshControl = RNRefreshControl as any;
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const currentMonthKey = new Date().toISOString().slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState(currentMonthKey);
   const [summary, setSummary] = useState<ExpenseSummary | null>(null);
   const [invSummary, setInvSummary] = useState<InvestmentSummary | null>(null);
   const [recentExpenses, setRecentExpenses] = useState<ExpenseItem[]>([]);
-  const [recentSavings, setRecentSavings] = useState<SavedEntry[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
@@ -63,22 +60,19 @@ export default function HomeScreen() {
       setSummary(null);
       setInvSummary(null);
       setRecentExpenses([]);
-      setRecentSavings([]);
       setCategories([]);
       setLoading(false);
       return;
     }
     try {
-      const [sum, expenses, savings, cats, invSum] = await Promise.all([
+      const [sum, expenses, cats, invSum] = await Promise.all([
         expenseService.getSummary(selectedMonth),
         expenseService.getAll({ month: selectedMonth }),
-        savingsService.getAll(selectedMonth),
         categoryService.getAll(),
         investmentService.getSummary().catch(() => null),
       ]);
       setSummary(sum);
       setRecentExpenses(expenses.slice(0, 5));
-      setRecentSavings(savings.slice(0, 5));
       setCategories(cats);
       setInvSummary(invSum);
     } catch (e) {

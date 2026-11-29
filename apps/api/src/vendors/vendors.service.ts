@@ -1,4 +1,4 @@
-import { Injectable, NotFoundException } from '@nestjs/common';
+import { Injectable, NotFoundException, BadRequestException } from '@nestjs/common';
 import { PrismaService } from '../prisma.service';
 
 @Injectable()
@@ -29,13 +29,16 @@ export class VendorsService {
       address?: string;
     },
   ) {
+    if (!data.name?.trim()) {
+      throw new BadRequestException('Vendor name is required');
+    }
     return this.prisma.vendor.create({
       data: {
         userId,
-        name: data.name,
-        email: data.email,
-        phone: data.phone,
-        address: data.address,
+        name: data.name.trim(),
+        email: data.email?.trim() || null,
+        phone: data.phone?.trim() || null,
+        address: data.address?.trim() || null,
       },
     });
   }
@@ -51,9 +54,18 @@ export class VendorsService {
     },
   ) {
     await this.findOne(userId, id);
+    const updateData: Record<string, any> = {};
+    if (data.name !== undefined) {
+      if (!data.name.trim()) throw new BadRequestException('Vendor name cannot be empty');
+      updateData.name = data.name.trim();
+    }
+    if (data.email !== undefined) updateData.email = data.email?.trim() || null;
+    if (data.phone !== undefined) updateData.phone = data.phone?.trim() || null;
+    if (data.address !== undefined) updateData.address = data.address?.trim() || null;
+
     return this.prisma.vendor.update({
       where: { id },
-      data,
+      data: updateData,
     });
   }
 

@@ -6,8 +6,8 @@ export const SYNC_INTERVAL_MS = 3 * 60 * 60 * 1000; // 3 hours
 const WEB_STORAGE_KEY = 'finledger_sync_queue_v1';
 const WEB_LAST_SYNC_KEY = 'finledger_last_sync_at_v1';
 const QUEUE_FILENAME = 'finledger-sync-queue.json';
-const AUTH_TOKEN_KEY = '@auth_token';
-const AUTH_USER_KEY = '@auth_user';
+const AUTH_TOKEN_KEY = 'auth_token';
+const AUTH_USER_KEY = 'auth_user';
 
 export interface QueuedMutation {
   id: string;

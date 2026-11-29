@@ -2,8 +2,6 @@ import { fetchFromApi } from '../../services/api';
 import {
   Expense,
   ExpenseSummary,
-  CategoryBreakdown,
-  SubCategoryBreakdown,
 } from '@expense-tracker/shared';
 
 export type ExpenseItem = Expense;

@@ -14,7 +14,11 @@ export class BudgetsService {
   }
 
   async getBudget(userId: string, month?: string) {
-    const selectedMonth = month || new Date().toISOString().slice(0, 7);
+    const trimmed = month?.trim();
+    const selectedMonth =
+      trimmed && /^\d{4}-\d{2}$/.test(trimmed)
+        ? trimmed
+        : new Date().toISOString().slice(0, 7);
 
     // 1. Check if budget already exists for this month
     let budget = await this.prisma.monthlyBudget.findUnique({
@@ -158,6 +162,14 @@ export class BudgetsService {
     },
   ) {
     const { month, totalBudget, rolloverUnused = false, categoryBudgets = [] } = data;
+    const cleanMonth = (month || new Date().toISOString().slice(0, 7)).trim();
+    if (!/^\d{4}-\d{2}$/.test(cleanMonth)) {
+      throw new BadRequestException('Invalid month format (expected YYYY-MM)');
+    }
+    const cleanTotalBudget = Number(totalBudget);
+    if (isNaN(cleanTotalBudget) || cleanTotalBudget < 0) {
+      throw new BadRequestException('Total budget must be a non-negative number');
+    }
 
     const positiveAllocations = categoryBudgets.filter((cb) => cb.allocatedAmount > 0);
     if (positiveAllocations.length > 0) {
@@ -173,14 +185,14 @@ export class BudgetsService {
 
     // 1. Upsert MonthlyBudget for user
     const savedBudget = await this.prisma.monthlyBudget.upsert({
-      where: { userId_month: { userId, month } },
-      update: { totalBudget, rolloverUnused },
-      create: { userId, month, totalBudget, rolloverUnused },
+      where: { userId_month: { userId, month: cleanMonth } },
+      update: { totalBudget: cleanTotalBudget, rolloverUnused },
+      create: { userId, month: cleanMonth, totalBudget: cleanTotalBudget, rolloverUnused },
     });
 
     // 2. Update CategoryBudgets for user & month
     await this.prisma.categoryBudget.deleteMany({
-      where: { userId, month },
+      where: { userId, month: cleanMonth },
     });
 
     if (positiveAllocations.length > 0) {
@@ -189,14 +201,14 @@ export class BudgetsService {
           data: {
             userId,
             monthlyBudgetId: savedBudget.id,
-            month,
+            month: cleanMonth,
             categoryId: cb.categoryId,
-            allocatedAmount: cb.allocatedAmount,
+            allocatedAmount: Number(cb.allocatedAmount),
           },
         });
       }
     }
 
-    return this.getBudget(userId, month);
+    return this.getBudget(userId, cleanMonth);
   }
 }

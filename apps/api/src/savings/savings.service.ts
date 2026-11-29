@@ -107,24 +107,35 @@ export class SavingsService {
       title?: string;
       temptationSource?: string;
       categoryId?: string;
-      subCategoryId?: string;
+      subCategoryId?: string | null;
       savedAt?: string;
-      notes?: string;
+      notes?: string | null;
     },
   ) {
     const existing = await this.findOne(userId, id);
+    const cleanSubCategoryId =
+      data.subCategoryId === undefined ? undefined : data.subCategoryId || null;
+
     await this.validateCategoryOwnership(
       userId,
       data.categoryId || existing.categoryId,
-      data.subCategoryId,
+      cleanSubCategoryId,
     );
-    const updateData: any = { ...data };
+
+    const updateData: Record<string, any> = {};
     if (data.amount !== undefined) {
-      updateData.amount = Math.round(data.amount * 100) / 100;
+      const cleanAmount = Math.round(Number(data.amount) * 100) / 100;
+      if (isNaN(cleanAmount) || cleanAmount <= 0) {
+        throw new BadRequestException('Amount must be positive');
+      }
+      updateData.amount = cleanAmount;
     }
-    if (data.savedAt) {
-      updateData.savedAt = new Date(data.savedAt);
-    }
+    if (data.title !== undefined) updateData.title = data.title;
+    if (data.temptationSource !== undefined) updateData.temptationSource = data.temptationSource;
+    if (data.categoryId !== undefined) updateData.categoryId = data.categoryId;
+    if (cleanSubCategoryId !== undefined) updateData.subCategoryId = cleanSubCategoryId;
+    if (data.savedAt) updateData.savedAt = new Date(data.savedAt);
+    if (data.notes !== undefined) updateData.notes = data.notes || null;
 
     return this.prisma.savedEntry.update({
       where: { id },

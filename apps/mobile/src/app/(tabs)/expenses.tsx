@@ -1,4 +1,4 @@
-import React, { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect } from 'react';
 import {
   View,
   Text,
@@ -30,7 +30,7 @@ const RefreshControl = RNRefreshControl as any;
 
 export default function ExpensesScreen() {
   const router = useRouter();
-  const { colors, isDark } = useTheme();
+  const { colors } = useTheme();
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const currentMonthKey = new Date().toISOString().slice(0, 7);
   const [selectedMonth, setSelectedMonth] = useState(currentMonthKey);
@@ -101,8 +101,9 @@ export default function ExpensesScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      loadCategories();
       loadData();
-    }, [loadData]),
+    }, [loadCategories, loadData]),
   );
 
   const onRefresh = async () => {

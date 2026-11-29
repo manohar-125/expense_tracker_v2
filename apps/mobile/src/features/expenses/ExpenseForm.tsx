@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useMemo } from 'react';
+import React, { useEffect, useState, useMemo, useCallback } from 'react';
 import {
   View,
   Text,
@@ -10,6 +10,7 @@ import {
   ActivityIndicator,
   Modal,
 } from 'react-native';
+import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Category } from '@expense-tracker/shared';
@@ -73,7 +74,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
   const [rawText, setRawText] = useState('');
   const [parsing, setParsing] = useState(false);
 
-  const loadCategories = () => {
+  const loadCategories = useCallback(() => {
     if (!isAuthenticated || !user?.id) {
       setCategories([]);
       return;
@@ -82,18 +83,22 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
       .getAll()
       .then((cats) => {
         setCategories(cats);
-        if (!categoryId && cats.length > 0) {
-          setCategoryId(cats[0].id);
-          const subs = cats[0].subCategories || [];
-          const gen = subs.find((s) => s.name.toLowerCase() === 'general');
-          if (gen) setSubCategoryId(gen.id);
-          else if (subs.length > 0) setSubCategoryId(subs[0].id);
+        if (cats.length > 0) {
+          setCategoryId((prev) => {
+            if (prev) return prev;
+            const first = cats[0];
+            const subs = first.subCategories || [];
+            const gen = subs.find((s) => s.name.toLowerCase() === 'general');
+            if (gen) setSubCategoryId((s) => s || gen.id);
+            else if (subs.length > 0) setSubCategoryId((s) => s || subs[0].id);
+            return first.id;
+          });
         }
       })
       .catch(() => { });
-  };
+  }, [isAuthenticated, user?.id]);
 
-  useEffect(() => {
+  const loadFormOptions = useCallback(() => {
     if (!isAuthenticated || !user?.id) {
       setCategories([]);
       setVendors([]);
@@ -105,7 +110,17 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
     fetchFromApi<Vendor[]>('/vendors')
       .then((vens) => setVendors(vens))
       .catch(() => { });
-  }, [isAuthenticated, user?.id]);
+  }, [isAuthenticated, user?.id, loadCategories]);
+
+  useEffect(() => {
+    loadFormOptions();
+  }, [loadFormOptions]);
+
+  useFocusEffect(
+    useCallback(() => {
+      loadFormOptions();
+    }, [loadFormOptions]),
+  );
 
   const activeCategory = categories.find((c) => c.id === categoryId);
 

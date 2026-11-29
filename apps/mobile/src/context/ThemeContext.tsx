@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import { createContext, useContext, useState, useEffect, ReactNode } from 'react';
 import { useColorScheme } from 'react-native';
 import {
   ThemeColors,
@@ -16,7 +16,7 @@ interface ThemeContextType {
   setThemeMode: (mode: ThemeMode) => void;
 }
 
-const THEME_STORAGE_KEY = '@app_theme_mode';
+const THEME_STORAGE_KEY = 'app_theme_mode';
 
 const ThemeContext = createContext<ThemeContextType>({
   themeMode: 'light',
@@ -28,17 +28,13 @@ const ThemeContext = createContext<ThemeContextType>({
 export function ThemeProvider({ children }: { children: ReactNode }) {
   const systemColorScheme = useColorScheme();
   const [themeMode, setThemeModeState] = useState<ThemeMode>('light');
-  const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
     appStorage.getItem(THEME_STORAGE_KEY).then((saved) => {
       if (saved === 'dark' || saved === 'light' || saved === 'system') {
         setThemeModeState(saved as ThemeMode);
       }
-      setIsLoaded(true);
-    }).catch(() => {
-      setIsLoaded(true);
-    });
+    }).catch(() => {});
   }, []);
 
   const setThemeMode = (mode: ThemeMode) => {
