@@ -17,7 +17,7 @@ import { useFocusEffect } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Category } from '@expense-tracker/shared';
-import { fetchFromApi, subscribeDataSync } from '../../services/api';
+import { fetchFromApi, parseAmountInput, subscribeDataSync } from '../../services/api';
 import { categoryService } from '../../services/categoryService';
 import { theme } from '../../theme/colors';
 import { useTheme } from '../../context/ThemeContext';
@@ -145,7 +145,8 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
   const activeCategory = categories.find((c) => c.id === categoryId);
 
   const finalTotal = useMemo(() => {
-    const parsed = parseFloat(amountStr) || 0;
+    const parsed = parseAmountInput(amountStr);
+    if (!Number.isFinite(parsed) || parsed <= 0) return 0;
     return Math.round((parsed + Number.EPSILON) * 100) / 100;
   }, [amountStr]);
 
@@ -153,7 +154,8 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch {}
-    const cur = parseFloat(amountStr) || 0;
+    const parsed = parseAmountInput(amountStr);
+    const cur = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
     setAmountStr(String(cur + val));
   };
 
@@ -204,8 +206,13 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
       await onSubmit({});
       return;
     }
-    if (finalTotal <= 0) {
-      Alert.alert('Required Field', 'Please enter a valid amount.');
+    const rawParsed = parseAmountInput(amountStr);
+    if (!Number.isFinite(rawParsed) || finalTotal <= 0) {
+      Alert.alert('Invalid Amount', 'Please enter a valid positive number.');
+      return;
+    }
+    if (finalTotal > 100_000_000) {
+      Alert.alert('Amount Too Large', 'Please verify the amount is under ₹10,00,00,000.');
       return;
     }
     if (!categoryId) {

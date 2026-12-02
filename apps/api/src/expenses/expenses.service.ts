@@ -13,6 +13,38 @@ export class ExpensesService {
     return Math.round((val + Number.EPSILON) * 100) / 100;
   }
 
+  private formatLocalDate(d = new Date()): string {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+
+  private formatLocalMonth(d = new Date()): string {
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+  }
+
+  private validateMonthParam(month?: string): string | undefined {
+    if (!month) return undefined;
+    const trimmed = month.trim();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(trimmed)) {
+      throw new BadRequestException('Invalid month format (expected YYYY-MM)');
+    }
+    return trimmed;
+  }
+
+  private validateDateString(dateStr?: string): string | undefined {
+    if (dateStr === undefined) return undefined;
+    const trimmed = String(dateStr).trim();
+    if (!/^\d{4}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(trimmed)) {
+      throw new BadRequestException('Invalid expenseDate format (expected YYYY-MM-DD)');
+    }
+    return trimmed;
+  }
+
+  private escapeCsvCell(value: unknown): string {
+    const str = String(value ?? '');
+    const safe = /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+    return `"${safe.replace(/"/g, '""')}"`;
+  }
+
   private async validateOwnership(
     userId: string,
     refs: { categoryId?: string; subCategoryId?: string | null; vendorId?: string | null },
@@ -54,17 +86,19 @@ export class ExpensesService {
     },
   ) {
     const where: any = { userId, deletedAt: null };
+    const cleanMonth = this.validateMonthParam(query?.month);
 
-    if (query?.month) where.expenseDate = { startsWith: query.month };
+    if (cleanMonth) where.expenseDate = { startsWith: cleanMonth };
     if (query?.categoryId) where.categoryId = query.categoryId;
     if (query?.subCategoryId) where.subCategoryId = query.subCategoryId;
     if (query?.vendorId) where.vendorId = query.vendorId;
     if (query?.paymentMethod) where.paymentMethod = query.paymentMethod;
-    if (query?.search) {
+    if (query?.search?.trim()) {
+      const term = query.search.trim();
       where.OR = [
-        { description: { contains: query.search } },
-        { billNumber: { contains: query.search } },
-        { notes: { contains: query.search } },
+        { description: { contains: term, mode: 'insensitive' } },
+        { billNumber: { contains: term, mode: 'insensitive' } },
+        { notes: { contains: term, mode: 'insensitive' } },
       ];
     }
 
@@ -123,8 +157,14 @@ export class ExpensesService {
       notes?: string | null;
     },
   ) {
+    if (!data || !data.categoryId) {
+      throw new BadRequestException('Category ID is required');
+    }
     const cleanSubCategoryId = data.subCategoryId || undefined;
     const cleanVendorId = data.vendorId || null;
+    const cleanDate = data.expenseDate
+      ? this.validateDateString(data.expenseDate)!
+      : this.formatLocalDate();
 
     await this.validateOwnership(userId, {
       categoryId: data.categoryId,
@@ -132,8 +172,8 @@ export class ExpensesService {
       vendorId: cleanVendorId,
     });
 
-    const cleanAmount = this.roundCurrency(Number(data.amount) || 0);
-    if (cleanAmount <= 0) {
+    const cleanAmount = this.roundCurrency(Number(data.amount));
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
       throw new BadRequestException('Amount must be positive');
     }
 
@@ -148,7 +188,7 @@ export class ExpensesService {
     return this.prisma.expense.create({
       data: {
         userId,
-        expenseDate: data.expenseDate || new Date().toISOString().slice(0, 10),
+        expenseDate: cleanDate,
         categoryId: data.categoryId,
         subCategoryId: subCategoryId || null,
         amount: cleanAmount,
@@ -182,6 +222,9 @@ export class ExpensesService {
       notes?: string | null;
     },
   ) {
+    if (!data) {
+      throw new BadRequestException('Update payload is required');
+    }
     const existing = await this.findOne(userId, id);
     const cleanSubCategoryId =
       data.subCategoryId === undefined ? undefined : data.subCategoryId || null;
@@ -195,12 +238,16 @@ export class ExpensesService {
     });
 
     const updateData: Record<string, any> = {};
-    if (data.expenseDate !== undefined) updateData.expenseDate = data.expenseDate;
+    if (data.expenseDate !== undefined) {
+      updateData.expenseDate = this.validateDateString(data.expenseDate);
+    }
     if (data.categoryId !== undefined) updateData.categoryId = data.categoryId;
     if (cleanSubCategoryId !== undefined) updateData.subCategoryId = cleanSubCategoryId;
     if (data.amount !== undefined) {
-      const cleanAmount = this.roundCurrency(Number(data.amount) || 0);
-      if (cleanAmount <= 0) throw new BadRequestException('Amount must be positive');
+      const cleanAmount = this.roundCurrency(Number(data.amount));
+      if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+        throw new BadRequestException('Amount must be positive');
+      }
       updateData.amount = cleanAmount;
     }
     if (data.description !== undefined) updateData.description = data.description || null;
@@ -229,7 +276,7 @@ export class ExpensesService {
   }
 
   async getSummary(userId: string, month?: string) {
-    const selectedMonth = month || new Date().toISOString().slice(0, 7);
+    const selectedMonth = this.validateMonthParam(month) || this.formatLocalMonth();
     const [yearStr, monthStr] = selectedMonth.split('-');
     const y = parseInt(yearStr, 10);
     const m = parseInt(monthStr, 10);
@@ -614,7 +661,7 @@ export class ExpensesService {
       paymentMethod,
       billNumber,
       notes: cleanText,
-      expenseDate: new Date().toISOString().slice(0, 10),
+      expenseDate: this.formatLocalDate(),
     };
   }
 
@@ -635,17 +682,17 @@ export class ExpensesService {
     ];
 
     const rows = expenses.map((e) => [
-      `"${e.id}"`,
-      `"${e.expenseDate}"`,
-      `"${e.categoryName}"`,
-      `"${e.subCategoryName || ''}"`,
-      `"${e.vendorName || ''}"`,
+      this.escapeCsvCell(e.id),
+      this.escapeCsvCell(e.expenseDate),
+      this.escapeCsvCell(e.categoryName),
+      this.escapeCsvCell(e.subCategoryName || ''),
+      this.escapeCsvCell(e.vendorName || ''),
       e.amount,
-      `"${e.paymentMethod}"`,
-      `"${e.paymentStatus}"`,
-      `"${e.billNumber || ''}"`,
-      `"${(e.description || '').replace(/"/g, '""')}"`,
-      `"${(e.notes || '').replace(/"/g, '""')}"`,
+      this.escapeCsvCell(e.paymentMethod),
+      this.escapeCsvCell(e.paymentStatus),
+      this.escapeCsvCell(e.billNumber || ''),
+      this.escapeCsvCell(e.description || ''),
+      this.escapeCsvCell(e.notes || ''),
     ]);
 
     return [headers.join(','), ...rows.map((r) => r.join(','))].join('\n');

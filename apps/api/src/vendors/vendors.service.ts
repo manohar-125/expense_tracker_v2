@@ -29,13 +29,20 @@ export class VendorsService {
       address?: string;
     },
   ) {
-    if (!data.name?.trim()) {
+    if (!data?.name?.trim()) {
       throw new BadRequestException('Vendor name is required');
+    }
+    const cleanName = data.name.trim();
+    const duplicate = await this.prisma.vendor.findFirst({
+      where: { userId, name: { equals: cleanName, mode: 'insensitive' }, deletedAt: null },
+    });
+    if (duplicate) {
+      throw new BadRequestException(`Vendor "${cleanName}" already exists`);
     }
     return this.prisma.vendor.create({
       data: {
         userId,
-        name: data.name.trim(),
+        name: cleanName,
         email: data.email?.trim() || null,
         phone: data.phone?.trim() || null,
         address: data.address?.trim() || null,
@@ -53,11 +60,24 @@ export class VendorsService {
       address?: string;
     },
   ) {
+    if (!data) {
+      throw new BadRequestException('Update payload is required');
+    }
     await this.findOne(userId, id);
     const updateData: Record<string, any> = {};
     if (data.name !== undefined) {
-      if (!data.name.trim()) throw new BadRequestException('Vendor name cannot be empty');
-      updateData.name = data.name.trim();
+      const cleanName = data.name.trim();
+      if (!cleanName) throw new BadRequestException('Vendor name cannot be empty');
+      const duplicate = await this.prisma.vendor.findFirst({
+        where: {
+          userId,
+          id: { not: id },
+          name: { equals: cleanName, mode: 'insensitive' },
+          deletedAt: null,
+        },
+      });
+      if (duplicate) throw new BadRequestException(`Vendor "${cleanName}" already exists`);
+      updateData.name = cleanName;
     }
     if (data.email !== undefined) updateData.email = data.email?.trim() || null;
     if (data.phone !== undefined) updateData.phone = data.phone?.trim() || null;

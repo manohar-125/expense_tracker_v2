@@ -40,18 +40,36 @@ export class InvestmentsService {
   }
 
   async create(userId: string, dto: CreateInvestmentDto) {
+    if (!dto) {
+      throw new BadRequestException('Investment payload is required');
+    }
     if (!dto.planName?.trim()) {
       throw new BadRequestException('Plan name is required');
     }
-    const investedAmount = Number(dto.investedAmount) || 0;
-    if (investedAmount <= 0) {
+    const investedAmount = Number(dto.investedAmount);
+    if (!Number.isFinite(investedAmount) || investedAmount <= 0) {
       throw new BadRequestException('Invested amount must be positive');
     }
-    const currentValue = dto.currentValue !== undefined && dto.currentValue !== null
-      ? Number(dto.currentValue)
-      : investedAmount;
+    const currentValue =
+      dto.currentValue !== undefined && dto.currentValue !== null
+        ? Number(dto.currentValue)
+        : investedAmount;
+    if (!Number.isFinite(currentValue) || currentValue < 0) {
+      throw new BadRequestException('Current value must be non-negative');
+    }
+    let interestOrRate: number | null = null;
+    if (dto.interestOrRate !== undefined && dto.interestOrRate !== null && String(dto.interestOrRate) !== '') {
+      const rate = Number(dto.interestOrRate);
+      if (!Number.isFinite(rate) || rate < 0) {
+        throw new BadRequestException('Interest rate must be a valid non-negative number');
+      }
+      interestOrRate = rate;
+    }
     const investedDate = this.parseValidDate(dto.investedDate, 'investedDate');
     const maturityDate = dto.maturityDate ? this.parseValidDate(dto.maturityDate, 'maturityDate') : null;
+    if (maturityDate && maturityDate.getTime() < investedDate.getTime()) {
+      throw new BadRequestException('Maturity date cannot be earlier than investment date');
+    }
 
     return this.prisma.investment.create({
       data: {
@@ -61,7 +79,7 @@ export class InvestmentsService {
         planName: dto.planName.trim(),
         investedAmount,
         currentValue,
-        interestOrRate: dto.interestOrRate ? Number(dto.interestOrRate) : null,
+        interestOrRate,
         unitLabel: dto.unitLabel?.trim() || null,
         investedDate,
         maturityDate,
@@ -108,9 +126,9 @@ export class InvestmentsService {
     if (query?.search && query.search.trim()) {
       const term = query.search.trim();
       where.OR = [
-        { platformName: { contains: term } },
-        { planName: { contains: term } },
-        { notes: { contains: term } },
+        { platformName: { contains: term, mode: 'insensitive' } },
+        { planName: { contains: term, mode: 'insensitive' } },
+        { notes: { contains: term, mode: 'insensitive' } },
       ];
     }
 
@@ -202,7 +220,10 @@ export class InvestmentsService {
   }
 
   async update(userId: string, id: string, dto: UpdateInvestmentDto) {
-    await this.findOne(userId, id);
+    if (!dto) {
+      throw new BadRequestException('Update payload is required');
+    }
+    const existing = await this.findOne(userId, id);
     const data: Record<string, any> = {};
     if (dto.assetType !== undefined) data.assetType = dto.assetType.toUpperCase();
     if (dto.platformName !== undefined) data.platformName = dto.platformName.trim();
@@ -212,23 +233,49 @@ export class InvestmentsService {
     }
     if (dto.investedAmount !== undefined) {
       const amt = Number(dto.investedAmount);
-      if (isNaN(amt) || amt <= 0) throw new BadRequestException('Invested amount must be positive');
+      if (!Number.isFinite(amt) || amt <= 0) {
+        throw new BadRequestException('Invested amount must be positive');
+      }
       data.investedAmount = amt;
     }
     if (dto.currentValue !== undefined) {
-      data.currentValue = dto.currentValue === null ? null : Number(dto.currentValue);
+      if (dto.currentValue === null) {
+        data.currentValue = null;
+      } else {
+        const cur = Number(dto.currentValue);
+        if (!Number.isFinite(cur) || cur < 0) {
+          throw new BadRequestException('Current value must be a valid non-negative number');
+        }
+        data.currentValue = cur;
+      }
     }
     if (dto.interestOrRate !== undefined) {
-      data.interestOrRate = dto.interestOrRate === null ? null : Number(dto.interestOrRate);
+      if (dto.interestOrRate === null || String(dto.interestOrRate) === '') {
+        data.interestOrRate = null;
+      } else {
+        const rate = Number(dto.interestOrRate);
+        if (!Number.isFinite(rate) || rate < 0) {
+          throw new BadRequestException('Interest rate must be a valid non-negative number');
+        }
+        data.interestOrRate = rate;
+      }
     }
     if (dto.unitLabel !== undefined) data.unitLabel = dto.unitLabel?.trim() || null;
-    if (dto.investedDate !== undefined) {
-      data.investedDate = this.parseValidDate(dto.investedDate, 'investedDate');
-    }
-    if (dto.maturityDate !== undefined) {
-      data.maturityDate = dto.maturityDate
-        ? this.parseValidDate(dto.maturityDate, 'maturityDate')
-        : null;
+    const nextInvestedDate =
+      dto.investedDate !== undefined
+        ? this.parseValidDate(dto.investedDate, 'investedDate')
+        : existing.investedDate;
+    if (dto.investedDate !== undefined) data.investedDate = nextInvestedDate;
+
+    const nextMaturityDate =
+      dto.maturityDate !== undefined
+        ? dto.maturityDate
+          ? this.parseValidDate(dto.maturityDate, 'maturityDate')
+          : null
+        : existing.maturityDate;
+    if (dto.maturityDate !== undefined) data.maturityDate = nextMaturityDate;
+    if (nextMaturityDate && nextMaturityDate.getTime() < nextInvestedDate.getTime()) {
+      throw new BadRequestException('Maturity date cannot be earlier than investment date');
     }
     if (dto.notes !== undefined) data.notes = dto.notes?.trim() || null;
 

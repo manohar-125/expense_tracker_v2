@@ -3,11 +3,21 @@ interface CacheEntryLike {
   timestamp: number;
 }
 
+function getLocalMonthNow(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+}
+
+function getLocalDateNow(): string {
+  const now = new Date();
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
 function getMonthFromDate(dateStr?: string): string {
   if (dateStr && dateStr.length >= 7) {
     return dateStr.slice(0, 7);
   }
-  return new Date().toISOString().slice(0, 7);
+  return getLocalMonthNow();
 }
 
 function parseQueryParams(endpoint: string): { path: string; params: URLSearchParams } {
@@ -53,7 +63,7 @@ export function applyOptimisticMutationToCache(
     const sub = cat?.subCategories?.find((s: any) => s.id === body.subCategoryId);
     const newExpense = {
       id: tempId || `pending_${now}`,
-      expenseDate: body.expenseDate || new Date().toISOString().slice(0, 10),
+      expenseDate: body.expenseDate || getLocalDateNow(),
       categoryId: body.categoryId,
       subCategoryId: body.subCategoryId || sub?.id || null,
       amount: roundCurrency(Number(body.amount) || 0),
@@ -65,7 +75,7 @@ export function applyOptimisticMutationToCache(
       notes: body.notes || null,
       categoryName: cat?.name || 'Expense',
       categoryIcon: cat?.icon || 'folder',
-      categoryColor: cat?.color || '#6366f1',
+      categoryColor: cat?.color || '#6F4E37',
       subCategoryName: sub?.name || 'General',
       _queuedOffline: true,
     };
@@ -88,17 +98,18 @@ export function applyOptimisticMutationToCache(
           mutated = true;
         }
       } else if (path === '/expenses/summary' && entry.data) {
-        const qMonth = params.get('month') || new Date().toISOString().slice(0, 7);
+        const qMonth = params.get('month') || getLocalMonthNow();
         if (qMonth === expMonth) {
           const prev = entry.data;
           const totalAmount = roundCurrency((prev.totalAmount || 0) + newExpense.amount);
-          const monthlyBudget = prev.monthlyBudget || 50000;
+          const monthlyBudget = prev.monthlyBudget ?? 50000;
           cache.set(key, {
             data: {
               ...prev,
               totalAmount,
               count: (prev.count || 0) + 1,
-              budgetRemaining: roundCurrency(Math.max(0, monthlyBudget - totalAmount)),
+              budgetRemaining:
+                monthlyBudget > 0 ? roundCurrency(Math.max(0, monthlyBudget - totalAmount)) : 0,
               budgetSpentPercent:
                 monthlyBudget > 0 ? Math.min(100, Math.round((totalAmount / monthlyBudget) * 100)) : 0,
             },
@@ -167,7 +178,7 @@ export function applyOptimisticMutationToCache(
             mutated = true;
           }
         } else if (path === '/savings/stats' && entry.data) {
-          const qMonth = params.get('month') || new Date().toISOString().slice(0, 7);
+          const qMonth = params.get('month') || getLocalMonthNow();
           if (qMonth === savMonth) {
             cache.set(key, {
               data: {
@@ -183,7 +194,7 @@ export function applyOptimisticMutationToCache(
         }
       } else if (key.startsWith('GET:/expenses/summary') && entry.data?.savings) {
         const { params } = parseQueryParams(key.slice(4));
-        const qMonth = params.get('month') || new Date().toISOString().slice(0, 7);
+        const qMonth = params.get('month') || getLocalMonthNow();
         if (qMonth === savMonth) {
           const prevSav = entry.data.savings;
           cache.set(key, {
@@ -205,6 +216,32 @@ export function applyOptimisticMutationToCache(
     return mutated;
   }
 
+  if (endpoint.startsWith('/savings/') && (upperMethod === 'DELETE' || upperMethod === 'PUT' || upperMethod === 'PATCH')) {
+    const id = endpoint.slice('/savings/'.length);
+    for (const [key, entry] of cache.entries()) {
+      if (!key.startsWith('GET:/savings')) continue;
+      const { path } = parseQueryParams(key.slice(4));
+      if (path === '/savings' && Array.isArray(entry.data)) {
+        const nextList =
+          upperMethod === 'DELETE'
+            ? entry.data.filter((s: any) => s.id !== id)
+            : entry.data.map((s: any) => (s.id === id ? { ...s, ...body } : s));
+        cache.set(key, { data: nextList, timestamp: now });
+        mutated = true;
+      } else if (path === '/savings/stats' && entry.data && upperMethod === 'DELETE') {
+        cache.set(key, {
+          data: {
+            ...entry.data,
+            recent: (entry.data.recent || []).filter((s: any) => s.id !== id),
+          },
+          timestamp: now,
+        });
+        mutated = true;
+      }
+    }
+    return mutated;
+  }
+
   // 3. Investments: POST /investments, PUT /investments/:id, DELETE /investments/:id
   if (endpoint === '/investments' && upperMethod === 'POST') {
     const investedAmount = roundCurrency(Number(body.investedAmount) || 0);
@@ -219,9 +256,12 @@ export function applyOptimisticMutationToCache(
       planName: body.planName || 'Investment',
       investedAmount,
       currentValue,
-      interestOrRate: body.interestOrRate ? Number(body.interestOrRate) : null,
+      interestOrRate:
+        body.interestOrRate !== undefined && body.interestOrRate !== null
+          ? Number(body.interestOrRate)
+          : null,
       unitLabel: body.unitLabel || null,
-      investedDate: body.investedDate || new Date().toISOString().slice(0, 10),
+      investedDate: body.investedDate || getLocalDateNow(),
       maturityDate: body.maturityDate || null,
       notes: body.notes || null,
       _queuedOffline: true,
@@ -278,11 +318,15 @@ export function applyOptimisticMutationToCache(
 
   // 4. Budgets: POST /budgets
   if (endpoint === '/budgets' && upperMethod === 'POST' && body.month) {
-    const totalBudget = Number(body.totalBudget) || 50000;
+    const parsedBudget = Number(body.totalBudget);
+    const totalBudget =
+      body.totalBudget !== undefined && body.totalBudget !== null && Number.isFinite(parsedBudget)
+        ? Math.max(0, parsedBudget)
+        : 50000;
     for (const [key, entry] of cache.entries()) {
       if (key.startsWith('GET:/budgets') && entry.data) {
         const { params } = parseQueryParams(key.slice(4));
-        const qMonth = params.get('month') || new Date().toISOString().slice(0, 7);
+        const qMonth = params.get('month') || getLocalMonthNow();
         if (qMonth === body.month) {
           cache.set(key, {
             data: {
@@ -296,14 +340,15 @@ export function applyOptimisticMutationToCache(
         }
       } else if (key.startsWith('GET:/expenses/summary') && entry.data) {
         const { params } = parseQueryParams(key.slice(4));
-        const qMonth = params.get('month') || new Date().toISOString().slice(0, 7);
+        const qMonth = params.get('month') || getLocalMonthNow();
         if (qMonth === body.month) {
           const totalSpent = entry.data.totalAmount || 0;
           cache.set(key, {
             data: {
               ...entry.data,
               monthlyBudget: totalBudget,
-              budgetRemaining: roundCurrency(Math.max(0, totalBudget - totalSpent)),
+              budgetRemaining:
+                totalBudget > 0 ? roundCurrency(Math.max(0, totalBudget - totalSpent)) : 0,
               budgetSpentPercent:
                 totalBudget > 0 ? Math.min(100, Math.round((totalSpent / totalBudget) * 100)) : 0,
             },
@@ -317,4 +362,35 @@ export function applyOptimisticMutationToCache(
   }
 
   return mutated;
+}
+
+export function replaceTempIdInCache(
+  cache: Map<string, CacheEntryLike>,
+  tempId: string,
+  realId: string,
+): boolean {
+  if (!tempId || !realId || tempId === realId) return false;
+  let updated = false;
+  for (const [key, entry] of cache.entries()) {
+    if (Array.isArray(entry.data)) {
+      let rowChanged = false;
+      const next = entry.data.map((row: any) => {
+        if (row?.id === tempId) {
+          rowChanged = true;
+          return { ...row, id: realId, _queuedOffline: false };
+        }
+        return row;
+      });
+      if (rowChanged) {
+        cache.set(key, { ...entry, data: next });
+        updated = true;
+      }
+    } else if (entry.data && typeof entry.data === 'object') {
+      if (entry.data.id === tempId) {
+        cache.set(key, { ...entry, data: { ...entry.data, id: realId, _queuedOffline: false } });
+        updated = true;
+      }
+    }
+  }
+  return updated;
 }

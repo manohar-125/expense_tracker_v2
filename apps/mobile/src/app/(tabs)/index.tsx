@@ -12,13 +12,12 @@ import {
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import * as Sharing from 'expo-sharing';
-import { File, Paths } from 'expo-file-system';
 import { MonthScroller } from '../../components/MonthScroller';
 import { BudgetGauge } from '../../components/BudgetGauge';
 import { BudgetPlannerSheet } from '../../components/BudgetPlannerSheet';
 import { SignInPromptCard } from '../../components/SignInPromptCard';
 import { ServerSyncBanner } from '../../components/ServerSyncBanner';
+import { toLocalMonthKey } from '../../components/CalendarDatePickerModal';
 import { theme } from '../../theme/colors';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
@@ -40,7 +39,7 @@ export default function HomeScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
-  const currentMonthKey = new Date().toISOString().slice(0, 7);
+  const currentMonthKey = toLocalMonthKey();
   const [selectedMonth, setSelectedMonth] = useState(currentMonthKey);
   const [summary, setSummary] = useState<ExpenseSummary | null>(null);
   const [invSummary, setInvSummary] = useState<InvestmentSummary | null>(null);
@@ -55,6 +54,7 @@ export default function HomeScreen() {
   // Budget Planner Sheet Modal
   const [budgetSheetOpen, setBudgetSheetOpen] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
     if (authLoading) return;
@@ -63,10 +63,12 @@ export default function HomeScreen() {
       setInvSummary(null);
       setRecentExpenses([]);
       setCategories([]);
+      setLoadError(null);
       setLoading(false);
       return;
     }
     try {
+      setLoadError(null);
       const [sum, expenses, cats, invSum] = await Promise.all([
         expenseService.getSummary(selectedMonth),
         expenseService.getAll({ month: selectedMonth }),
@@ -77,8 +79,8 @@ export default function HomeScreen() {
       setRecentExpenses(expenses.slice(0, 5));
       setCategories(cats);
       setInvSummary(invSum);
-    } catch (e) {
-      console.log('Error loading dashboard:', e);
+    } catch (e: any) {
+      setLoadError(e?.message || 'Unable to reach ledger server.');
     } finally {
       setLoading(false);
     }
@@ -139,20 +141,7 @@ export default function HomeScreen() {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch { }
     try {
-      const { csv, filename } = await expenseService.exportCsv(selectedMonth);
-      const file = new File(Paths.document, filename);
-      file.write(csv);
-
-      const isAvailable = await Sharing.isAvailableAsync();
-      if (isAvailable) {
-        await Sharing.shareAsync(file.uri, {
-          mimeType: 'text/csv',
-          dialogTitle: `Export Expenses - ${selectedMonth}`,
-          UTI: 'public.comma-separated-values-text',
-        });
-      } else {
-        Alert.alert('File Saved', `Saved to ${file.uri}`);
-      }
+      await expenseService.shareCsv(selectedMonth);
     } catch (err: any) {
       Alert.alert('Export Error', err.message || 'Could not export CSV');
     } finally {
@@ -235,6 +224,14 @@ export default function HomeScreen() {
               title="Welcome to Personal Finance Book"
               subtitle="Sign in from the Settings tab to view your personal dashboard, budgets, and transactions."
             />
+          ) : null}
+          {isAuthenticated && loadError && !summary ? (
+            <View style={[styles.errorCard, { backgroundColor: colors.dangerLight, borderColor: colors.danger }]}>
+              <Text style={[styles.errorCardText, { color: colors.danger }]}>{loadError}</Text>
+              <TouchableOpacity style={[styles.retryBtn, { backgroundColor: colors.danger }]} onPress={loadData}>
+                <Text style={styles.retryBtnText}>Retry</Text>
+              </TouchableOpacity>
+            </View>
           ) : null}
           {/* ======================================================== */}
           {/* BLOCK 1: Hero Financial Health & Mindful Savings Strip   */}
@@ -1030,6 +1027,31 @@ const styles = StyleSheet.create({
   emptyAddBtnText: {
     color: '#ffffff',
     fontSize: 12,
+    fontWeight: '700',
+  },
+  errorCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+  },
+  errorCardText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  retryBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: theme.radius.sm,
+  },
+  retryBtnText: {
+    color: '#ffffff',
+    fontSize: 11,
     fontWeight: '700',
   },
 });

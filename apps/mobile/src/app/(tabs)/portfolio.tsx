@@ -27,9 +27,10 @@ import { ServerSyncBanner } from '../../components/ServerSyncBanner';
 import {
   CalendarDatePickerModal,
   formatReadableDate,
+  toIsoDateString,
 } from '../../components/CalendarDatePickerModal';
 import { investmentService } from '../../services/investmentService';
-import { getApiBaseUrl, markApiCacheStale, subscribeDataSync } from '../../services/api';
+import { getApiBaseUrl, markApiCacheStale, parseAmountInput, subscribeDataSync } from '../../services/api';
 import { triggerServerWakeAndSync } from '../../services/syncQueue';
 import { Investment, InvestmentSummary } from '@expense-tracker/shared';
 
@@ -69,6 +70,7 @@ export default function PortfolioScreen() {
 
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [investments, setInvestments] = useState<Investment[]>([]);
   const [summary, setSummary] = useState<InvestmentSummary | null>(null);
 
@@ -90,12 +92,12 @@ export default function PortfolioScreen() {
     if (selectedDateFilter === '30D') {
       const d = new Date();
       d.setDate(d.getDate() - 30);
-      return { startDate: d.toISOString().slice(0, 10) };
+      return { startDate: toIsoDateString(d) };
     }
     if (selectedDateFilter === '1Y') {
       const d = new Date();
       d.setFullYear(d.getFullYear() - 1);
-      return { startDate: d.toISOString().slice(0, 10) };
+      return { startDate: toIsoDateString(d) };
     }
     if (selectedDateFilter === 'CUSTOM' && (customStartDate || customEndDate)) {
       return {
@@ -111,10 +113,12 @@ export default function PortfolioScreen() {
     if (!isAuthenticated || !user?.id) {
       setInvestments([]);
       setSummary(null);
+      setLoadError(null);
       setLoading(false);
       return;
     }
     try {
+      setLoadError(null);
       const dateRange = calculateDateRange();
       const [listData, summaryData] = await Promise.all([
         investmentService.getAll({
@@ -127,8 +131,8 @@ export default function PortfolioScreen() {
       ]);
       setInvestments(listData);
       setSummary(summaryData);
-    } catch (e) {
-      console.log('Error loading portfolio:', e);
+    } catch (e: any) {
+      setLoadError(e?.message || 'Unable to load portfolio right now.');
     } finally {
       setLoading(false);
     }
@@ -168,14 +172,16 @@ export default function PortfolioScreen() {
 
   const handleUpdateValuation = async () => {
     if (!selectedInv) return;
-    const val = parseFloat(newCurrentValue);
-    if (isNaN(val) || val < 0) {
-      Alert.alert('Invalid', 'Please enter a valid valuation.');
+    const val = parseAmountInput(newCurrentValue);
+    if (!Number.isFinite(val) || val < 0 || val > 1_000_000_000) {
+      Alert.alert('Invalid Valuation', 'Please enter a valid non-negative number.');
       return;
     }
     setUpdatingValuation(true);
     try {
-      await investmentService.update(selectedInv.id, { currentValue: val });
+      await investmentService.update(selectedInv.id, {
+        currentValue: Math.round((val + Number.EPSILON) * 100) / 100,
+      });
       try {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } catch {}
@@ -461,6 +467,19 @@ export default function PortfolioScreen() {
               title="Portfolio Locked"
               subtitle="Sign in from Settings to track your personal gold, stocks, bonds, and FDs."
             />
+          ) : loadError ? (
+            <View style={styles.emptyContainer}>
+              <Ionicons name="cloud-offline-outline" size={38} color={colors.danger} />
+              <Text style={[styles.emptyText, { color: colors.textSecondary, textAlign: 'center' }]}>
+                {loadError}
+              </Text>
+              <TouchableOpacity
+                style={[styles.emptyBtn, { backgroundColor: colors.primary }]}
+                onPress={loadData}
+              >
+                <Text style={styles.emptyBtnText}>Retry</Text>
+              </TouchableOpacity>
+            </View>
           ) : (
             <View style={styles.emptyContainer}>
               <Ionicons name="bar-chart-outline" size={38} color={colors.textMuted} />
@@ -555,8 +574,19 @@ export default function PortfolioScreen() {
         title={datePickerField === 'start' ? 'Select Start Date' : 'Select End Date'}
         allowClear
         onSelect={(iso) => {
-          if (datePickerField === 'start') setCustomStartDate(iso);
-          else if (datePickerField === 'end') setCustomEndDate(iso);
+          if (datePickerField === 'start') {
+            if (iso && customEndDate && iso > customEndDate) {
+              Alert.alert('Invalid Date Range', 'Start date cannot be after the end date.');
+              return;
+            }
+            setCustomStartDate(iso);
+          } else if (datePickerField === 'end') {
+            if (iso && customStartDate && iso < customStartDate) {
+              Alert.alert('Invalid Date Range', 'End date cannot be earlier than the start date.');
+              return;
+            }
+            setCustomEndDate(iso);
+          }
         }}
         onClose={() => setDatePickerField(null)}
       />

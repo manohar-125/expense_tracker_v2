@@ -3,6 +3,7 @@ import {
   CanActivate,
   ExecutionContext,
   UnauthorizedException,
+  ServiceUnavailableException,
   SetMetadata,
   createParamDecorator,
 } from '@nestjs/common';
@@ -64,10 +65,15 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthorizedException('Invalid token payload');
     }
 
-    const user = await this.prisma.user.findUnique({
-      where: { id: payload.sub },
-      select: { id: true, email: true },
-    });
+    let user: { id: string; email: string } | null;
+    try {
+      user = await this.prisma.user.findUnique({
+        where: { id: payload.sub },
+        select: { id: true, email: true },
+      });
+    } catch {
+      throw new ServiceUnavailableException('Database is waking up, please retry in a moment');
+    }
 
     if (!user) {
       throw new UnauthorizedException('User account not found');

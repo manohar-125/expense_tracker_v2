@@ -8,7 +8,7 @@ import {
   notifyDataSynced,
   setUnauthorizedHandler,
 } from '../services/api';
-import { flushSyncQueue } from '../services/syncQueue';
+import { flushSyncQueue, setActiveSyncUserId } from '../services/syncQueue';
 
 interface AuthContextType {
   user: AuthUser | null;
@@ -40,6 +40,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const logout = useCallback(async () => {
     await authService.logout();
     clearApiCache(undefined, true);
+    setActiveSyncUserId(null);
     setToken(null);
     setUser(null);
   }, []);
@@ -60,6 +61,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         const storedUser = await authService.getStoredUser();
         if (storedToken && storedUser) {
           await hydrateApiCache(storedUser.id);
+          setActiveSyncUserId(storedUser.id);
           setToken(storedToken);
           setUser(storedUser);
           // Silently verify with backend once online; 401 clears stale session
@@ -71,6 +73,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
             .catch((err) => {
               if (err?.status === 401) {
                 clearApiCache(undefined, true);
+                setActiveSyncUserId(null);
                 setToken(null);
                 setUser(null);
               }
@@ -88,6 +91,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearApiCache();
     const res = await authService.login(email, password);
     await hydrateApiCache(res.user.id);
+    setActiveSyncUserId(res.user.id);
     setToken(res.token);
     setUser(res.user);
     void flushSyncQueue(getApiBaseUrl, () => {
@@ -100,6 +104,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     clearApiCache();
     const res = await authService.register(email, password);
     await hydrateApiCache(res.user.id);
+    setActiveSyncUserId(res.user.id);
     setToken(res.token);
     setUser(res.user);
     void flushSyncQueue(getApiBaseUrl, () => {

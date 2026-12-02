@@ -22,11 +22,24 @@ export interface QueuedMutation {
 
 type SyncListener = (state: { pendingCount: number; lastSyncAt: string | null; syncing: boolean }) => void;
 
+type IdResolvedHandler = (tempId: string, realId: string) => void;
+
 const listeners = new Set<SyncListener>();
 let memoryQueue: QueuedMutation[] = [];
 let lastSyncAt: string | null = null;
 let isFlushing = false;
 let autoSyncStarted = false;
+let activeSyncUserId: string | null = null;
+let idResolvedHandler: IdResolvedHandler | null = null;
+
+export function setIdResolvedHandler(handler: IdResolvedHandler | null) {
+  idResolvedHandler = handler;
+}
+
+export function setActiveSyncUserId(userId: string | null) {
+  activeSyncUserId = userId;
+  notifyListeners();
+}
 
 function getNativeQueueFile(): File {
   return new File(Paths.document, QUEUE_FILENAME);
@@ -75,9 +88,14 @@ async function writeQueue(items: QueuedMutation[]): Promise<void> {
   notifyListeners();
 }
 
+function getPendingCountForActiveUser(): number {
+  if (!activeSyncUserId) return 0;
+  return memoryQueue.filter((item) => !item.userId || item.userId === activeSyncUserId).length;
+}
+
 function notifyListeners() {
   const snapshot = {
-    pendingCount: memoryQueue.length,
+    pendingCount: getPendingCountForActiveUser(),
     lastSyncAt,
     syncing: isFlushing,
   };
@@ -86,12 +104,15 @@ function notifyListeners() {
 
 export function subscribeSyncState(listener: SyncListener): () => void {
   listeners.add(listener);
-  void readQueue().then(() => {
+  void Promise.all([readQueue(), getCurrentAuthContext()]).then(([, auth]) => {
+    if (!activeSyncUserId && auth.userId) {
+      activeSyncUserId = auth.userId;
+    }
     if (Platform.OS === 'web' && typeof window !== 'undefined' && window.localStorage && !lastSyncAt) {
       lastSyncAt = window.localStorage.getItem(WEB_LAST_SYNC_KEY);
     }
     listener({
-      pendingCount: memoryQueue.length,
+      pendingCount: getPendingCountForActiveUser(),
       lastSyncAt,
       syncing: isFlushing,
     });
@@ -124,9 +145,45 @@ export async function clearSyncQueue(): Promise<void> {
 export async function enqueueMutation(item: Omit<QueuedMutation, 'id' | 'createdAt'>): Promise<QueuedMutation> {
   const queue = await readQueue();
   const { userId } = await getCurrentAuthContext();
+  if (userId && !activeSyncUserId) activeSyncUserId = userId;
+  const ownerId = item.userId || userId || undefined;
+  const method = item.method.toUpperCase();
+
+  // Fold PUT/PATCH/DELETE targeting an unsynced pending_* temporary ID
+  const pendingMatch = item.endpoint.match(/\/(pending_[A-Za-z0-9_]+)$/);
+  if (pendingMatch && ['PUT', 'PATCH', 'DELETE'].includes(method)) {
+    const tempId = pendingMatch[1];
+    const targetIdx = queue.findIndex((q) => q.id === tempId && (!ownerId || q.userId === ownerId));
+    if (targetIdx !== -1) {
+      if (method === 'DELETE') {
+        const nextQueue = queue.filter((q, idx) => idx !== targetIdx && !q.endpoint.endsWith(`/${tempId}`));
+        await writeQueue(nextQueue);
+        return {
+          ...item,
+          id: tempId,
+          userId: ownerId,
+          createdAt: new Date().toISOString(),
+        };
+      }
+      const existing = queue[targetIdx];
+      let mergedBody = item.body;
+      try {
+        const prevObj = existing.body ? JSON.parse(existing.body) : {};
+        const patchObj = item.body ? JSON.parse(item.body) : {};
+        mergedBody = JSON.stringify({ ...prevObj, ...patchObj });
+      } catch {
+        // Keep new body if either payload is non-JSON
+      }
+      const updatedQueue = [...queue];
+      updatedQueue[targetIdx] = { ...existing, body: mergedBody };
+      await writeQueue(updatedQueue);
+      return updatedQueue[targetIdx];
+    }
+  }
+
   const entry: QueuedMutation = {
     ...item,
-    userId: item.userId || userId || undefined,
+    userId: ownerId,
     id: `pending_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     createdAt: new Date().toISOString(),
   };
@@ -139,7 +196,7 @@ export async function flushSyncQueue(
   onFlushed?: () => void,
 ): Promise<{ synced: number; remaining: number }> {
   if (isFlushing) {
-    return { synced: 0, remaining: memoryQueue.length };
+    return { synced: 0, remaining: getPendingCountForActiveUser() };
   }
 
   const queue = await readQueue();
@@ -148,8 +205,9 @@ export async function flushSyncQueue(
   }
 
   const { token, userId } = await getCurrentAuthContext();
+  if (userId) activeSyncUserId = userId;
   if (!token || !userId) {
-    return { synced: 0, remaining: queue.length };
+    return { synced: 0, remaining: getPendingCountForActiveUser() };
   }
 
   isFlushing = true;
@@ -158,14 +216,22 @@ export async function flushSyncQueue(
   const remaining: QueuedMutation[] = [];
   let synced = 0;
   const baseUrl = getBaseUrl();
+  const resolvedIds = new Map<string, string>();
 
   try {
     for (let i = 0; i < queue.length; i++) {
-      const item = queue[i];
+      let item = queue[i];
       if (item.userId && item.userId !== userId) {
         // Keep mutations belonging to other accounts untouched
         remaining.push(item);
         continue;
+      }
+
+      // Rewrite endpoint if it still points to a previously resolved tempId
+      for (const [tempId, realId] of resolvedIds.entries()) {
+        if (item.endpoint.includes(tempId)) {
+          item = { ...item, endpoint: item.endpoint.replace(tempId, realId) };
+        }
       }
 
       const controller = new AbortController();
@@ -188,8 +254,22 @@ export async function flushSyncQueue(
           break;
         }
 
-        // Drop item on success or non-retryable 4xx validation error
-        if (res.ok || (res.status >= 400 && res.status < 500)) {
+        if (res.ok) {
+          markServerOnline();
+          synced++;
+          if (item.method.toUpperCase() === 'POST' && item.id.startsWith('pending_')) {
+            try {
+              const json = await res.json();
+              if (json?.id && typeof json.id === 'string') {
+                resolvedIds.set(item.id, json.id);
+                idResolvedHandler?.(item.id, json.id);
+              }
+            } catch {
+              // Ignore non-JSON bodies
+            }
+          }
+        } else if (res.status >= 400 && res.status < 500) {
+          // Drop item on non-retryable 4xx validation error
           markServerOnline();
           synced++;
         } else {
@@ -219,7 +299,7 @@ export async function flushSyncQueue(
     notifyListeners();
   }
 
-  return { synced, remaining: remaining.length };
+  return { synced, remaining: getPendingCountForActiveUser() };
 }
 
 export async function triggerServerWakeAndSync(

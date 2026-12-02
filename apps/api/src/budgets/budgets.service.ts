@@ -15,10 +15,12 @@ export class BudgetsService {
 
   async getBudget(userId: string, month?: string) {
     const trimmed = month?.trim();
+    const now = new Date();
+    const fallbackMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     const selectedMonth =
       trimmed && /^\d{4}-\d{2}$/.test(trimmed)
         ? trimmed
-        : new Date().toISOString().slice(0, 7);
+        : fallbackMonth;
 
     // 1. Check if budget already exists for this month
     let budget = await this.prisma.monthlyBudget.findUnique({
@@ -161,17 +163,28 @@ export class BudgetsService {
       categoryBudgets?: { categoryId: string; allocatedAmount: number }[];
     },
   ) {
+    if (!data) {
+      throw new BadRequestException('Budget payload is required');
+    }
     const { month, totalBudget, rolloverUnused = false, categoryBudgets = [] } = data;
-    const cleanMonth = (month || new Date().toISOString().slice(0, 7)).trim();
-    if (!/^\d{4}-\d{2}$/.test(cleanMonth)) {
+    const now = new Date();
+    const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+    const cleanMonth = (month || defaultMonth).trim();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(cleanMonth)) {
       throw new BadRequestException('Invalid month format (expected YYYY-MM)');
     }
     const cleanTotalBudget = Number(totalBudget);
-    if (isNaN(cleanTotalBudget) || cleanTotalBudget < 0) {
+    if (!Number.isFinite(cleanTotalBudget) || cleanTotalBudget < 0) {
       throw new BadRequestException('Total budget must be a non-negative number');
     }
 
-    const positiveAllocations = categoryBudgets.filter((cb) => cb.allocatedAmount > 0);
+    const positiveAllocations = (Array.isArray(categoryBudgets) ? categoryBudgets : [])
+      .map((cb) => ({
+        categoryId: cb.categoryId,
+        allocatedAmount: Number(cb.allocatedAmount),
+      }))
+      .filter((cb) => Number.isFinite(cb.allocatedAmount) && cb.allocatedAmount > 0);
+
     if (positiveAllocations.length > 0) {
       const categoryIds = positiveAllocations.map((cb) => cb.categoryId);
       const ownedCategories = await this.prisma.category.findMany({
@@ -183,31 +196,30 @@ export class BudgetsService {
       }
     }
 
-    // 1. Upsert MonthlyBudget for user
-    const savedBudget = await this.prisma.monthlyBudget.upsert({
-      where: { userId_month: { userId, month: cleanMonth } },
-      update: { totalBudget: cleanTotalBudget, rolloverUnused },
-      create: { userId, month: cleanMonth, totalBudget: cleanTotalBudget, rolloverUnused },
-    });
+    // Atomic transaction so partial failure never deletes existing category allocations
+    await this.prisma.$transaction(async (tx) => {
+      const savedBudget = await tx.monthlyBudget.upsert({
+        where: { userId_month: { userId, month: cleanMonth } },
+        update: { totalBudget: cleanTotalBudget, rolloverUnused },
+        create: { userId, month: cleanMonth, totalBudget: cleanTotalBudget, rolloverUnused },
+      });
 
-    // 2. Update CategoryBudgets for user & month
-    await this.prisma.categoryBudget.deleteMany({
-      where: { userId, month: cleanMonth },
-    });
+      await tx.categoryBudget.deleteMany({
+        where: { userId, month: cleanMonth },
+      });
 
-    if (positiveAllocations.length > 0) {
-      for (const cb of positiveAllocations) {
-        await this.prisma.categoryBudget.create({
-          data: {
+      if (positiveAllocations.length > 0) {
+        await tx.categoryBudget.createMany({
+          data: positiveAllocations.map((cb) => ({
             userId,
             monthlyBudgetId: savedBudget.id,
             month: cleanMonth,
             categoryId: cb.categoryId,
-            allocatedAmount: Number(cb.allocatedAmount),
-          },
+            allocatedAmount: cb.allocatedAmount,
+          })),
         });
       }
-    }
+    });
 
     return this.getBudget(userId, cleanMonth);
   }

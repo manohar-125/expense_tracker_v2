@@ -28,6 +28,24 @@ export class SavingsService {
     }
   }
 
+  private parseValidDate(val?: string): Date {
+    if (!val) return new Date();
+    const d = new Date(val);
+    if (isNaN(d.getTime())) {
+      throw new BadRequestException('Invalid savedAt date');
+    }
+    return d;
+  }
+
+  private validateMonthParam(month?: string): string | undefined {
+    if (!month) return undefined;
+    const trimmed = month.trim();
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(trimmed)) {
+      throw new BadRequestException('Invalid month format (expected YYYY-MM)');
+    }
+    return trimmed;
+  }
+
   async create(
     userId: string,
     data: {
@@ -40,19 +58,31 @@ export class SavingsService {
       notes?: string;
     },
   ) {
-    await this.validateCategoryOwnership(userId, data.categoryId, data.subCategoryId);
-    const savedDate = data.savedAt ? new Date(data.savedAt) : new Date();
+    if (!data || !data.categoryId) {
+      throw new BadRequestException('Category ID is required');
+    }
+    const cleanAmount = Math.round(Number(data.amount) * 100) / 100;
+    if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
+      throw new BadRequestException('Saved amount must be positive');
+    }
+    const cleanTitle = data.title?.trim();
+    if (!cleanTitle) {
+      throw new BadRequestException('Title is required');
+    }
+
+    await this.validateCategoryOwnership(userId, data.categoryId, data.subCategoryId || undefined);
+    const savedDate = this.parseValidDate(data.savedAt);
 
     return this.prisma.savedEntry.create({
       data: {
         userId,
-        amount: Math.round(data.amount * 100) / 100,
-        title: data.title,
-        temptationSource: data.temptationSource || 'Impulse Resisted',
+        amount: cleanAmount,
+        title: cleanTitle,
+        temptationSource: data.temptationSource?.trim() || 'Impulse Resisted',
         categoryId: data.categoryId,
-        subCategoryId: data.subCategoryId,
+        subCategoryId: data.subCategoryId || null,
         savedAt: savedDate,
-        notes: data.notes,
+        notes: data.notes?.trim() || null,
       },
       include: {
         category: { select: { id: true, name: true, icon: true, color: true } },
@@ -63,9 +93,10 @@ export class SavingsService {
 
   async findAll(userId: string, month?: string) {
     const where: any = { userId };
+    const cleanMonth = this.validateMonthParam(month);
 
-    if (month) {
-      const [yearStr, monthStr] = month.split('-');
+    if (cleanMonth) {
+      const [yearStr, monthStr] = cleanMonth.split('-');
       const y = parseInt(yearStr, 10);
       const m = parseInt(monthStr, 10);
       const startDate = new Date(y, m - 1, 1, 0, 0, 0, 0);
@@ -112,6 +143,9 @@ export class SavingsService {
       notes?: string | null;
     },
   ) {
+    if (!data) {
+      throw new BadRequestException('Update payload is required');
+    }
     const existing = await this.findOne(userId, id);
     const cleanSubCategoryId =
       data.subCategoryId === undefined ? undefined : data.subCategoryId || null;
@@ -125,16 +159,21 @@ export class SavingsService {
     const updateData: Record<string, any> = {};
     if (data.amount !== undefined) {
       const cleanAmount = Math.round(Number(data.amount) * 100) / 100;
-      if (isNaN(cleanAmount) || cleanAmount <= 0) {
+      if (!Number.isFinite(cleanAmount) || cleanAmount <= 0) {
         throw new BadRequestException('Amount must be positive');
       }
       updateData.amount = cleanAmount;
     }
-    if (data.title !== undefined) updateData.title = data.title;
+    if (data.title !== undefined) {
+      if (!data.title.trim()) throw new BadRequestException('Title cannot be empty');
+      updateData.title = data.title.trim();
+    }
     if (data.temptationSource !== undefined) updateData.temptationSource = data.temptationSource;
     if (data.categoryId !== undefined) updateData.categoryId = data.categoryId;
     if (cleanSubCategoryId !== undefined) updateData.subCategoryId = cleanSubCategoryId;
-    if (data.savedAt) updateData.savedAt = new Date(data.savedAt);
+    if (data.savedAt !== undefined) {
+      updateData.savedAt = this.parseValidDate(data.savedAt);
+    }
     if (data.notes !== undefined) updateData.notes = data.notes || null;
 
     return this.prisma.savedEntry.update({
@@ -195,8 +234,9 @@ export class SavingsService {
       }
     }
 
+    const localMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
     return {
-      month: month || new Date().toISOString().slice(0, 7),
+      month: this.validateMonthParam(month) || localMonth,
       totalSaved: Math.round(totalSaved * 100) / 100,
       count: entries.length,
       streakDays: Math.max(streak, entries.length > 0 ? 1 : 0),

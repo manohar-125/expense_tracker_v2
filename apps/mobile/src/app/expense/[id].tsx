@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react';
-import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert } from 'react-native';
+import { useEffect, useState, useCallback } from 'react';
+import { View, Text, StyleSheet, ScrollView, TouchableOpacity, Alert, ActivityIndicator } from 'react-native';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
@@ -16,17 +16,33 @@ export default function ExpenseDetailScreen() {
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const { colors } = useTheme();
   const [expense, setExpense] = useState<ExpenseItem | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
-  useEffect(() => {
+  const loadExpense = useCallback(() => {
     if (authLoading) return;
     if (!isAuthenticated || !user?.id) {
       setExpense(null);
+      setLoading(false);
       return;
     }
-    if (id) {
-      expenseService.getById(id).then(setExpense).catch(console.error);
+    if (!id) {
+      setLoadError('Invalid expense ID');
+      setLoading(false);
+      return;
     }
+    setLoading(true);
+    setLoadError(null);
+    expenseService
+      .getById(id)
+      .then((item) => setExpense(item))
+      .catch((err: any) => setLoadError(err?.message || 'Could not load expense details.'))
+      .finally(() => setLoading(false));
   }, [id, authLoading, isAuthenticated, user?.id]);
+
+  useEffect(() => {
+    loadExpense();
+  }, [loadExpense]);
 
   const handleDelete = () => {
     try {
@@ -39,12 +55,15 @@ export default function ExpenseDetailScreen() {
         text: 'Delete',
         style: 'destructive',
         onPress: async () => {
-          if (id) {
+          if (!id) return;
+          try {
             await expenseService.delete(id);
             try {
               Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
             } catch {}
             router.back();
+          } catch (err: any) {
+            Alert.alert('Delete Error', err?.message || 'Could not delete expense.');
           }
         },
       },
@@ -59,10 +78,38 @@ export default function ExpenseDetailScreen() {
     );
   }
 
-  if (!expense) {
+  if (loading || authLoading) {
     return (
       <View style={[styles.center, { backgroundColor: colors.background }]}>
-        <Text style={[styles.loading, { color: colors.textMuted }]}>Loading expense details...</Text>
+        <ActivityIndicator size="large" color={colors.primary} />
+        <Text style={[styles.loading, { color: colors.textMuted, marginTop: 10 }]}>
+          Loading expense details...
+        </Text>
+      </View>
+    );
+  }
+
+  if (loadError || !expense) {
+    return (
+      <View style={[styles.center, { backgroundColor: colors.background, padding: 24, gap: 12 }]}>
+        <Ionicons name="alert-circle-outline" size={38} color={colors.textMuted} />
+        <Text style={[styles.errorText, { color: colors.textSecondary }]}>
+          {loadError || 'Expense record not found.'}
+        </Text>
+        <View style={styles.actionRow}>
+          <TouchableOpacity
+            style={[styles.retryBtn, { backgroundColor: colors.primary }]}
+            onPress={loadExpense}
+          >
+            <Text style={styles.editButtonText}>Retry</Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.retryBtn, { backgroundColor: colors.cardElevated, borderWidth: 1, borderColor: colors.border }]}
+            onPress={() => router.back()}
+          >
+            <Text style={[styles.editButtonText, { color: colors.text }]}>Go Back</Text>
+          </TouchableOpacity>
+        </View>
       </View>
     );
   }
@@ -290,5 +337,14 @@ const styles = StyleSheet.create({
     color: theme.colors.outflow,
     fontWeight: '700',
     fontSize: 14,
+  },
+  errorText: {
+    fontSize: 14,
+    textAlign: 'center',
+  },
+  retryBtn: {
+    paddingHorizontal: 18,
+    paddingVertical: 10,
+    borderRadius: theme.radius.md,
   },
 });

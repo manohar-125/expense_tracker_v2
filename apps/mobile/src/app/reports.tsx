@@ -9,11 +9,10 @@ import {
   ActivityIndicator,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
-import * as Sharing from 'expo-sharing';
 import * as Haptics from 'expo-haptics';
-import { File, Paths } from 'expo-file-system';
 import { MonthScroller } from '../components/MonthScroller';
 import { SignInPromptCard } from '../components/SignInPromptCard';
+import { toLocalMonthKey } from '../components/CalendarDatePickerModal';
 import { useTheme } from '../context/ThemeContext';
 import { useAuth } from '../context/AuthContext';
 import { theme } from '../theme/colors';
@@ -24,11 +23,12 @@ import { ExpenseSummary, CategoryBreakdown, SubCategoryBreakdown } from '@expens
 export default function ReportsScreen() {
   const { colors } = useTheme();
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
-  const currentMonthKey = new Date().toISOString().slice(0, 7);
+  const currentMonthKey = toLocalMonthKey();
   const [selectedMonth, setSelectedMonth] = useState(currentMonthKey);
   const [summary, setSummary] = useState<ExpenseSummary | null>(null);
   const [exporting, setExporting] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   // Accordion state
   const [expandedCats, setExpandedCats] = useState<Record<string, boolean>>({});
@@ -37,15 +37,17 @@ export default function ReportsScreen() {
     if (authLoading) return;
     if (!isAuthenticated || !user?.id) {
       setSummary(null);
+      setLoadError(null);
       setLoading(false);
       return;
     }
     setLoading(true);
+    setLoadError(null);
     try {
       const data = await expenseService.getSummary(selectedMonth);
       setSummary(data);
-    } catch (e) {
-      console.log('Error loading reports:', e);
+    } catch (e: any) {
+      setLoadError(e?.message || 'Could not load report data.');
     } finally {
       setLoading(false);
     }
@@ -77,20 +79,7 @@ export default function ReportsScreen() {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch { }
     try {
-      const { csv, filename } = await expenseService.exportCsv(selectedMonth);
-      const file = new File(Paths.document, filename);
-      file.write(csv);
-
-      const isAvailable = await Sharing.isAvailableAsync();
-      if (isAvailable) {
-        await Sharing.shareAsync(file.uri, {
-          mimeType: 'text/csv',
-          dialogTitle: `Export Expenses - ${selectedMonth}`,
-          UTI: 'public.comma-separated-values-text',
-        });
-      } else {
-        Alert.alert('File Saved', `Saved to ${file.uri}`);
-      }
+      await expenseService.shareCsv(selectedMonth);
     } catch (err: any) {
       Alert.alert('Export Error', err.message || 'Could not export CSV');
     } finally {
@@ -129,6 +118,19 @@ export default function ReportsScreen() {
           title="Reports Locked"
           subtitle="Sign in from Settings to view your monthly financial reports and export CSVs."
         />
+      ) : loadError && !summary ? (
+        <View style={[styles.sectionCard, { backgroundColor: colors.card, borderColor: colors.cardBorder, alignItems: 'center', gap: 10 }]}>
+          <Ionicons name="cloud-offline-outline" size={28} color={colors.textMuted} />
+          <Text style={[styles.sectionSubtitle, { color: colors.textSecondary, textAlign: 'center' }]}>
+            {loadError}
+          </Text>
+          <TouchableOpacity
+            style={[styles.exportPill, { backgroundColor: colors.primary }]}
+            onPress={loadReport}
+          >
+            <Text style={styles.exportPillText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
       ) : (
         <>
           {/* Headline Overview Card */}
@@ -232,7 +234,7 @@ export default function ReportsScreen() {
                       onPress={() => toggleCategory(cat.id)}
                       activeOpacity={0.7}
                     >
-                      <View style={[styles.catIconWrap, { backgroundColor: `${catColor}20` }]}>
+                      <View style={[styles.catIconWrap, { backgroundColor: colors.primaryLight }]}>
                         <Ionicons
                           name={(cat.icon as any) || 'folder'}
                           size={18}

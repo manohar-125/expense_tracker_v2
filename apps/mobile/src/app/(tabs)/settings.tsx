@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
 import {
   View,
   Text,
@@ -8,6 +8,7 @@ import {
   TextInput,
   Alert,
   ActivityIndicator,
+  Modal,
   KeyboardAvoidingView as RNKeyboardAvoidingView,
   Platform,
 } from 'react-native';
@@ -15,6 +16,7 @@ import {
 const KeyboardAvoidingView = RNKeyboardAvoidingView as any;
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
+import { Category } from '@expense-tracker/shared';
 import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
 import {
@@ -23,8 +25,18 @@ import {
   fetchFromApi,
   markApiCacheStale,
   notifyDataSynced,
+  subscribeDataSync,
 } from '../../services/api';
 import { flushSyncQueue, subscribeSyncState, triggerServerWakeAndSync } from '../../services/syncQueue';
+import { categoryService } from '../../services/categoryService';
+import { expenseService } from '../../features/expenses/expenseService';
+import { BudgetPlannerSheet } from '../../components/BudgetPlannerSheet';
+import { toLocalMonthKey } from '../../components/CalendarDatePickerModal';
+
+interface VendorRow {
+  id: string;
+  name: string;
+}
 
 export default function SettingsScreen() {
   const { colors, themeMode, setThemeMode } = useTheme();
@@ -34,7 +46,22 @@ export default function SettingsScreen() {
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [authSubmitting, setAuthSubmitting] = useState(false);
+  const passwordInputRef = useRef<any>(null);
+  const confirmPasswordInputRef = useRef<any>(null);
+
+  // Ledger Management State
+  const [budgetModalOpen, setBudgetModalOpen] = useState(false);
+  const [categoriesModalOpen, setCategoriesModalOpen] = useState(false);
+  const [vendorsModalOpen, setVendorsModalOpen] = useState(false);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [vendors, setVendors] = useState<VendorRow[]>([]);
+  const [newCategoryName, setNewCategoryName] = useState('');
+  const [newVendorName, setNewVendorName] = useState('');
+  const [ledgerSaving, setLedgerSaving] = useState(false);
+  const [exportingCsv, setExportingCsv] = useState(false);
 
   // Diagnostics State
   const [testingPing, setTestingPing] = useState(false);
@@ -54,6 +81,34 @@ export default function SettingsScreen() {
     return subscribeSyncState(setSyncState);
   }, []);
 
+  const loadLedgerDirectory = useCallback(async () => {
+    if (!isAuthenticated || !user?.id) {
+      setCategories([]);
+      setVendors([]);
+      return;
+    }
+    try {
+      const [cats, vens] = await Promise.all([
+        categoryService.getAll(),
+        fetchFromApi<VendorRow[]>('/vendors'),
+      ]);
+      setCategories(cats);
+      setVendors(vens);
+    } catch {
+      // Directory refreshes silently on next open
+    }
+  }, [isAuthenticated, user?.id]);
+
+  useEffect(() => {
+    void loadLedgerDirectory();
+  }, [loadLedgerDirectory]);
+
+  useEffect(() => {
+    return subscribeDataSync(() => {
+      void loadLedgerDirectory();
+    });
+  }, [loadLedgerDirectory]);
+
   const baseUrl = getApiBaseUrl();
 
   const handleAuthSubmit = async () => {
@@ -62,8 +117,16 @@ export default function SettingsScreen() {
       Alert.alert('Required', 'Please enter your email and password.');
       return;
     }
+    if (!/\S+@\S+\.\S+/.test(trimmedEmail)) {
+      Alert.alert('Invalid Email', 'Please enter a valid email address.');
+      return;
+    }
     if (authMode === 'register' && password.length < 6) {
       Alert.alert('Weak Password', 'Password must be at least 6 characters.');
+      return;
+    }
+    if (authMode === 'register' && password !== confirmPassword) {
+      Alert.alert('Password Mismatch', 'Password and Confirm Password must match.');
       return;
     }
     setAuthSubmitting(true);
@@ -83,6 +146,8 @@ export default function SettingsScreen() {
       }
       setEmail('');
       setPassword('');
+      setConfirmPassword('');
+      setShowPassword(false);
     } catch (e: any) {
       Alert.alert('Authentication Failed', e.message || 'Please check your credentials.');
     } finally {
@@ -91,19 +156,126 @@ export default function SettingsScreen() {
   };
 
   const handleLogout = () => {
+    const performLogout = async () => {
+      await logout();
+      try {
+        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
+      } catch {}
+    };
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm('Sign out of this device?')) {
+        void performLogout();
+      }
+      return;
+    }
     Alert.alert('Sign Out', 'Are you sure you want to log out of this device?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Sign Out',
         style: 'destructive',
-        onPress: async () => {
-          await logout();
-          try {
-            Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning);
-          } catch {}
-        },
+        onPress: () => void performLogout(),
       },
     ]);
+  };
+
+  const handleCreateCategory = async () => {
+    const trimmed = newCategoryName.trim();
+    if (!trimmed) {
+      Alert.alert('Required', 'Enter a category name.');
+      return;
+    }
+    setLedgerSaving(true);
+    try {
+      await categoryService.createCategory({ name: trimmed });
+      setNewCategoryName('');
+      markApiCacheStale('/categories');
+      notifyDataSynced();
+      await loadLedgerDirectory();
+    } catch (e: any) {
+      Alert.alert('Category Error', e?.message || 'Could not add category.');
+    } finally {
+      setLedgerSaving(false);
+    }
+  };
+
+  const handleDeleteCategory = (cat: Category) => {
+    const performDelete = async () => {
+      try {
+        await categoryService.deleteCategory(cat.id);
+        markApiCacheStale();
+        notifyDataSynced();
+        await loadLedgerDirectory();
+      } catch (e: any) {
+        Alert.alert('Cannot Remove Category', e?.message || 'Could not remove category.');
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(`Remove "${cat.name}"?`)) {
+        void performDelete();
+      }
+      return;
+    }
+    Alert.alert('Remove Category', `Archive or delete "${cat.name}"?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Remove', style: 'destructive', onPress: () => void performDelete() },
+    ]);
+  };
+
+  const handleCreateVendor = async () => {
+    const trimmed = newVendorName.trim();
+    if (!trimmed) {
+      Alert.alert('Required', 'Enter a vendor or merchant name.');
+      return;
+    }
+    setLedgerSaving(true);
+    try {
+      await fetchFromApi<VendorRow>('/vendors', {
+        method: 'POST',
+        body: JSON.stringify({ name: trimmed }),
+      });
+      setNewVendorName('');
+      markApiCacheStale('/vendors');
+      notifyDataSynced();
+      await loadLedgerDirectory();
+    } catch (e: any) {
+      Alert.alert('Vendor Error', e?.message || 'Could not add vendor.');
+    } finally {
+      setLedgerSaving(false);
+    }
+  };
+
+  const handleDeleteVendor = (vendor: VendorRow) => {
+    const performDelete = async () => {
+      try {
+        await fetchFromApi(`/vendors/${vendor.id}`, { method: 'DELETE' });
+        markApiCacheStale('/vendors');
+        notifyDataSynced();
+        await loadLedgerDirectory();
+      } catch (e: any) {
+        Alert.alert('Cannot Remove Vendor', e?.message || 'Could not remove vendor.');
+      }
+    };
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(`Delete vendor "${vendor.name}"?`)) {
+        void performDelete();
+      }
+      return;
+    }
+    Alert.alert('Delete Vendor', `Remove "${vendor.name}" from your directory?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => void performDelete() },
+    ]);
+  };
+
+  const handleExportCsv = async () => {
+    setExportingCsv(true);
+    try {
+      await expenseService.shareCsv(toLocalMonthKey());
+    } catch (e: any) {
+      Alert.alert('Export Failed', e?.message || 'Could not export monthly CSV.');
+    } finally {
+      setExportingCsv(false);
+    }
   };
 
   const handlePing = async () => {
@@ -256,7 +428,11 @@ export default function SettingsScreen() {
                   styles.authModeBtn,
                   authMode === 'login' && { backgroundColor: colors.card },
                 ]}
-                onPress={() => setAuthMode('login')}
+                onPress={() => {
+                  setAuthMode('login');
+                  setPassword('');
+                  setConfirmPassword('');
+                }}
               >
                 <Text
                   style={[
@@ -273,7 +449,11 @@ export default function SettingsScreen() {
                   styles.authModeBtn,
                   authMode === 'register' && { backgroundColor: colors.card },
                 ]}
-                onPress={() => setAuthMode('register')}
+                onPress={() => {
+                  setAuthMode('register');
+                  setPassword('');
+                  setConfirmPassword('');
+                }}
               >
                 <Text
                   style={[
@@ -300,24 +480,67 @@ export default function SettingsScreen() {
                 placeholderTextColor={colors.textMuted}
                 keyboardType="email-address"
                 autoCapitalize="none"
+                returnKeyType="next"
+                onSubmitEditing={() => passwordInputRef.current?.focus()}
                 value={email}
                 onChangeText={setEmail}
               />
-              <TextInput
+              <View
                 style={[
-                  styles.authInput,
+                  styles.passwordRow,
                   {
-                    color: colors.text,
                     backgroundColor: colors.inputBackground,
                     borderColor: colors.inputBorder,
                   },
                 ]}
-                placeholder="Password"
-                placeholderTextColor={colors.textMuted}
-                secureTextEntry
-                value={password}
-                onChangeText={setPassword}
-              />
+              >
+                <TextInput
+                  ref={passwordInputRef}
+                  style={[styles.passwordInput, { color: colors.text }]}
+                  placeholder="Password"
+                  placeholderTextColor={colors.textMuted}
+                  secureTextEntry={!showPassword}
+                  returnKeyType={authMode === 'register' ? 'next' : 'done'}
+                  onSubmitEditing={() => {
+                    if (authMode === 'register') confirmPasswordInputRef.current?.focus();
+                    else void handleAuthSubmit();
+                  }}
+                  value={password}
+                  onChangeText={setPassword}
+                />
+                <TouchableOpacity
+                  style={styles.eyeBtn}
+                  onPress={() => setShowPassword((prev) => !prev)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Ionicons
+                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                    size={18}
+                    color={colors.textMuted}
+                  />
+                </TouchableOpacity>
+              </View>
+
+              {authMode === 'register' ? (
+                <TextInput
+                  ref={confirmPasswordInputRef}
+                  style={[
+                    styles.authInput,
+                    {
+                      color: colors.text,
+                      backgroundColor: colors.inputBackground,
+                      borderColor: colors.inputBorder,
+                    },
+                  ]}
+                  placeholder="Confirm password"
+                  placeholderTextColor={colors.textMuted}
+                  secureTextEntry={!showPassword}
+                  returnKeyType="done"
+                  onSubmitEditing={() => void handleAuthSubmit()}
+                  value={confirmPassword}
+                  onChangeText={setConfirmPassword}
+                />
+              ) : null}
 
               <TouchableOpacity
                 style={[styles.authSubmitBtn, { backgroundColor: colors.primary }]}
@@ -518,7 +741,93 @@ export default function SettingsScreen() {
         </View>
       </View>
 
-      {/* 4. Android Home Screen Widget */}
+      {/* 4. Ledger Controls (Authenticated) */}
+      {isAuthenticated ? (
+        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+          <View style={styles.cardHeader}>
+            <Ionicons name="book-outline" size={20} color={colors.primary} />
+            <Text style={[styles.cardTitle, { color: colors.text }]}>Ledger Controls</Text>
+          </View>
+          <Text style={[styles.sectionSubtitle, { color: colors.textSecondary }]}>
+            Configure monthly spending caps, categories, merchants, and CSV backups.
+          </Text>
+
+          <View style={styles.controlList}>
+            <TouchableOpacity
+              style={[styles.controlRow, { borderColor: colors.borderLight, backgroundColor: colors.cardElevated }]}
+              onPress={() => setBudgetModalOpen(true)}
+              activeOpacity={0.8}
+            >
+              <View style={styles.controlLeft}>
+                <Ionicons name="wallet-outline" size={18} color={colors.primary} />
+                <View>
+                  <Text style={[styles.controlTitle, { color: colors.text }]}>Monthly Budget Planner</Text>
+                  <Text style={[styles.controlSub, { color: colors.textSecondary }]}>
+                    Set total or category caps (0 = no cap)
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.controlRow, { borderColor: colors.borderLight, backgroundColor: colors.cardElevated }]}
+              onPress={() => setCategoriesModalOpen(true)}
+              activeOpacity={0.8}
+            >
+              <View style={styles.controlLeft}>
+                <Ionicons name="pricetags-outline" size={18} color={colors.primary} />
+                <View>
+                  <Text style={[styles.controlTitle, { color: colors.text }]}>Categories ({categories.length})</Text>
+                  <Text style={[styles.controlSub, { color: colors.textSecondary }]}>
+                    Add or remove custom spending heads
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.controlRow, { borderColor: colors.borderLight, backgroundColor: colors.cardElevated }]}
+              onPress={() => setVendorsModalOpen(true)}
+              activeOpacity={0.8}
+            >
+              <View style={styles.controlLeft}>
+                <Ionicons name="storefront-outline" size={18} color={colors.primary} />
+                <View>
+                  <Text style={[styles.controlTitle, { color: colors.text }]}>Vendors Directory ({vendors.length})</Text>
+                  <Text style={[styles.controlSub, { color: colors.textSecondary }]}>
+                    Manage saved merchants & payees
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[styles.controlRow, { borderColor: colors.borderLight, backgroundColor: colors.cardElevated }]}
+              onPress={handleExportCsv}
+              disabled={exportingCsv}
+              activeOpacity={0.8}
+            >
+              <View style={styles.controlLeft}>
+                <Ionicons name="download-outline" size={18} color={colors.primary} />
+                <View>
+                  <Text style={[styles.controlTitle, { color: colors.text }]}>
+                    {exportingCsv ? 'Preparing CSV...' : 'Export Monthly CSV'}
+                  </Text>
+                  <Text style={[styles.controlSub, { color: colors.textSecondary }]}>
+                    Share or download {toLocalMonthKey()} expenses
+                  </Text>
+                </View>
+              </View>
+              <Ionicons name="share-outline" size={16} color={colors.textMuted} />
+            </TouchableOpacity>
+          </View>
+        </View>
+      ) : null}
+
+      {/* 5. Android Home Screen Widget */}
       {Platform.OS === 'android' ? (
         <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <View style={styles.cardHeader}>
@@ -540,6 +849,137 @@ export default function SettingsScreen() {
 
       <View style={{ height: 40 }} />
       </ScrollView>
+
+      <BudgetPlannerSheet
+        visible={budgetModalOpen}
+        month={toLocalMonthKey()}
+        categories={categories}
+        onClose={() => setBudgetModalOpen(false)}
+        onBudgetUpdated={() => {
+          markApiCacheStale();
+          notifyDataSynced();
+        }}
+      />
+
+      {/* Categories Directory Modal */}
+      <Modal
+        visible={categoriesModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setCategoriesModalOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>Categories</Text>
+              <TouchableOpacity onPress={() => setCategoriesModalOpen(false)}>
+                <Ionicons name="close" size={22} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.modalAddRow}>
+              <TextInput
+                style={[
+                  styles.modalAddInput,
+                  { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
+                ]}
+                placeholder="New category name..."
+                placeholderTextColor={colors.textMuted}
+                value={newCategoryName}
+                onChangeText={setNewCategoryName}
+                onSubmitEditing={() => void handleCreateCategory()}
+                returnKeyType="done"
+              />
+              <TouchableOpacity
+                style={[styles.modalAddBtn, { backgroundColor: colors.primary }]}
+                onPress={() => void handleCreateCategory()}
+                disabled={ledgerSaving}
+              >
+                <Text style={styles.modalAddBtnText}>{ledgerSaving ? '...' : 'Add'}</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.modalList} showsVerticalScrollIndicator={false}>
+              {categories.length === 0 ? (
+                <Text style={[styles.modalEmptyText, { color: colors.textMuted }]}>
+                  No categories found yet.
+                </Text>
+              ) : (
+                categories.map((cat) => (
+                  <View key={cat.id} style={[styles.modalItemRow, { borderBottomColor: colors.borderLight }]}>
+                    <Text style={[styles.modalItemName, { color: colors.text }]} numberOfLines={1}>
+                      {cat.name}
+                    </Text>
+                    <TouchableOpacity onPress={() => handleDeleteCategory(cat)}>
+                      <Ionicons name="trash-outline" size={16} color={colors.danger} />
+                    </TouchableOpacity>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
+
+      {/* Vendors Directory Modal */}
+      <Modal
+        visible={vendorsModalOpen}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setVendorsModalOpen(false)}
+      >
+        <View style={styles.modalBackdrop}>
+          <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+            <View style={styles.modalHeader}>
+              <Text style={[styles.modalTitle, { color: colors.text }]}>Vendors Directory</Text>
+              <TouchableOpacity onPress={() => setVendorsModalOpen(false)}>
+                <Ionicons name="close" size={22} color={colors.textMuted} />
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.modalAddRow}>
+              <TextInput
+                style={[
+                  styles.modalAddInput,
+                  { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
+                ]}
+                placeholder="New merchant or payee..."
+                placeholderTextColor={colors.textMuted}
+                value={newVendorName}
+                onChangeText={setNewVendorName}
+                onSubmitEditing={() => void handleCreateVendor()}
+                returnKeyType="done"
+              />
+              <TouchableOpacity
+                style={[styles.modalAddBtn, { backgroundColor: colors.primary }]}
+                onPress={() => void handleCreateVendor()}
+                disabled={ledgerSaving}
+              >
+                <Text style={styles.modalAddBtnText}>{ledgerSaving ? '...' : 'Add'}</Text>
+              </TouchableOpacity>
+            </View>
+
+            <ScrollView style={styles.modalList} showsVerticalScrollIndicator={false}>
+              {vendors.length === 0 ? (
+                <Text style={[styles.modalEmptyText, { color: colors.textMuted }]}>
+                  No vendors added yet.
+                </Text>
+              ) : (
+                vendors.map((v) => (
+                  <View key={v.id} style={[styles.modalItemRow, { borderBottomColor: colors.borderLight }]}>
+                    <Text style={[styles.modalItemName, { color: colors.text }]} numberOfLines={1}>
+                      {v.name}
+                    </Text>
+                    <TouchableOpacity onPress={() => handleDeleteVendor(v)}>
+                      <Ionicons name="trash-outline" size={16} color={colors.danger} />
+                    </TouchableOpacity>
+                  </View>
+                ))
+              )}
+            </ScrollView>
+          </View>
+        </View>
+      </Modal>
     </KeyboardAvoidingView>
   );
 }
@@ -756,5 +1196,115 @@ const styles = StyleSheet.create({
   diagStatusFailedText: {
     fontSize: 11,
     fontWeight: '500',
+  },
+  passwordRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+  },
+  passwordInput: {
+    flex: 1,
+    paddingVertical: 9,
+    fontSize: 13,
+  },
+  eyeBtn: {
+    paddingLeft: 8,
+    paddingVertical: 6,
+  },
+  controlList: {
+    gap: 8,
+    marginTop: 2,
+  },
+  controlRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    borderWidth: 1,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 11,
+  },
+  controlLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    flex: 1,
+  },
+  controlTitle: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  controlSub: {
+    fontSize: 11,
+    marginTop: 1,
+  },
+  modalBackdrop: {
+    flex: 1,
+    backgroundColor: 'rgba(31, 21, 18, 0.55)',
+    justifyContent: 'center',
+    padding: 18,
+  },
+  modalCard: {
+    borderRadius: 14,
+    borderWidth: 1,
+    padding: 16,
+    maxHeight: '75%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    marginBottom: 12,
+  },
+  modalTitle: {
+    fontSize: 16,
+    fontWeight: '800',
+  },
+  modalAddRow: {
+    flexDirection: 'row',
+    gap: 8,
+    marginBottom: 12,
+  },
+  modalAddInput: {
+    flex: 1,
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    fontSize: 13,
+  },
+  modalAddBtn: {
+    borderRadius: 8,
+    paddingHorizontal: 14,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  modalAddBtnText: {
+    color: '#fff',
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  modalList: {
+    maxHeight: 280,
+  },
+  modalEmptyText: {
+    fontSize: 12,
+    textAlign: 'center',
+    paddingVertical: 18,
+  },
+  modalItemRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  modalItemName: {
+    flex: 1,
+    fontSize: 13,
+    fontWeight: '600',
+    marginRight: 10,
   },
 });

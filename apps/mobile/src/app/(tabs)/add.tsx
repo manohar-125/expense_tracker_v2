@@ -27,7 +27,7 @@ import { HierarchicalCategoryPicker } from '../../components/HierarchicalCategor
 import { CelebrationToast } from '../../components/CelebrationToast';
 import { SignInPromptCard } from '../../components/SignInPromptCard';
 import { ServerSyncBanner } from '../../components/ServerSyncBanner';
-import { subscribeDataSync } from '../../services/api';
+import { parseAmountInput, subscribeDataSync } from '../../services/api';
 import {
   CalendarDatePickerModal,
   formatReadableDate,
@@ -169,9 +169,13 @@ export default function AddScreen() {
       promptSignIn();
       return;
     }
-    const amt = parseFloat(savedAmount);
-    if (isNaN(amt) || amt <= 0) {
-      Alert.alert('Required', 'Please enter how much money you resisted spending.');
+    const amt = parseAmountInput(savedAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      Alert.alert('Invalid Amount', 'Please enter a valid amount you resisted spending.');
+      return;
+    }
+    if (amt > 100_000_000) {
+      Alert.alert('Amount Too Large', 'Please verify the saved amount is under ₹10,00,00,000.');
       return;
     }
     if (!savedCategoryId) {
@@ -214,9 +218,13 @@ export default function AddScreen() {
       promptSignIn();
       return;
     }
-    const amt = parseFloat(investedAmount);
-    if (isNaN(amt) || amt <= 0) {
-      Alert.alert('Required', 'Please enter a valid principal investment amount.');
+    const amt = parseAmountInput(investedAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      Alert.alert('Invalid Amount', 'Please enter a valid positive principal investment amount.');
+      return;
+    }
+    if (amt > 1_000_000_000) {
+      Alert.alert('Amount Too Large', 'Please verify the principal investment amount.');
       return;
     }
     if (!planName.trim()) {
@@ -224,16 +232,40 @@ export default function AddScreen() {
       return;
     }
 
+    let curVal = amt;
+    if (currentValuation.trim()) {
+      const parsedCur = parseAmountInput(currentValuation);
+      if (!Number.isFinite(parsedCur) || parsedCur < 0) {
+        Alert.alert('Invalid Valuation', 'Current value must be a valid non-negative number.');
+        return;
+      }
+      curVal = parsedCur;
+    }
+
+    let parsedRate: number | undefined;
+    if (interestOrRate.trim()) {
+      const rate = parseAmountInput(interestOrRate);
+      if (!Number.isFinite(rate) || rate < 0 || rate > 1000) {
+        Alert.alert('Invalid Rate', 'Interest or XIRR rate must be between 0 and 1000.');
+        return;
+      }
+      parsedRate = rate;
+    }
+
+    if (maturityDate.trim() && investedDate && maturityDate.trim() < investedDate) {
+      Alert.alert('Invalid Dates', 'Maturity date cannot be earlier than the investment date.');
+      return;
+    }
+
     setInvestmentLoading(true);
     try {
-      const curVal = currentValuation.trim() ? parseFloat(currentValuation) : amt;
       await investmentService.create({
         assetType,
         platformName: platformName.trim() || 'Direct',
         planName: planName.trim(),
-        investedAmount: amt,
-        currentValue: isNaN(curVal) ? amt : curVal,
-        interestOrRate: interestOrRate.trim() ? parseFloat(interestOrRate) : undefined,
+        investedAmount: Math.round((amt + Number.EPSILON) * 100) / 100,
+        currentValue: Math.round((curVal + Number.EPSILON) * 100) / 100,
+        interestOrRate: parsedRate,
         unitLabel: unitLabel.trim() || undefined,
         investedDate,
         maturityDate: maturityDate.trim() || undefined,
@@ -283,9 +315,9 @@ export default function AddScreen() {
             subtitle="Sign in from Settings before logging expenses, mindful savings, or investments."
           />
         </View>
-      ) : null}
-
-      <View style={[styles.segmentContainer, { backgroundColor: colors.background }]}>
+      ) : (
+        <>
+          <View style={[styles.segmentContainer, { backgroundColor: colors.background }]}>
         <View style={[styles.segmentTrack, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
           <TouchableOpacity
             style={[
@@ -404,7 +436,8 @@ export default function AddScreen() {
                       try {
                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                       } catch {}
-                      const cur = parseFloat(savedAmount) || 0;
+                      const parsed = parseAmountInput(savedAmount);
+                      const cur = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
                       setSavedAmount(String(cur + val));
                     }}
                   >
@@ -519,7 +552,7 @@ export default function AddScreen() {
                 <>
                   <Ionicons name="sparkles" size={18} color="#fff" />
                   <Text style={styles.claimWinBtnText}>
-                    Claim ₹{Math.round(parseFloat(savedAmount) || 0).toLocaleString('en-IN')} Saved Win
+                    Claim ₹{Math.round(Number.isFinite(parseAmountInput(savedAmount)) && parseAmountInput(savedAmount) > 0 ? parseAmountInput(savedAmount) : 0).toLocaleString('en-IN')} Saved Win
                   </Text>
                 </>
               )}
@@ -568,7 +601,8 @@ export default function AddScreen() {
                       try {
                         Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
                       } catch {}
-                      const cur = parseFloat(investedAmount) || 0;
+                      const parsed = parseAmountInput(investedAmount);
+                      const cur = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
                       setInvestedAmount(String(cur + val));
                     }}
                   >
@@ -792,13 +826,15 @@ export default function AddScreen() {
                 <>
                   <Ionicons name="trending-up" size={18} color="#fff" />
                   <Text style={styles.claimWinBtnText}>
-                    Record ₹{Math.round(parseFloat(investedAmount) || 0).toLocaleString('en-IN')} Investment
+                    Record ₹{Math.round(Number.isFinite(parseAmountInput(investedAmount)) && parseAmountInput(investedAmount) > 0 ? parseAmountInput(investedAmount) : 0).toLocaleString('en-IN')} Investment
                   </Text>
                 </>
               )}
             </TouchableOpacity>
           </View>
         </View>
+      )}
+        </>
       )}
 
       {/* Calendar Date Selector Modal */}

@@ -163,13 +163,27 @@ export class CategoriesService {
       sortOrder?: number;
     },
   ) {
-    if (!data.name?.trim()) {
+    if (!data?.name?.trim()) {
       throw new BadRequestException('Category name is required');
+    }
+    const cleanName = data.name.trim();
+    const duplicate = await this.prisma.category.findFirst({
+      where: { userId, name: { equals: cleanName, mode: 'insensitive' }, deletedAt: null },
+    });
+    if (duplicate) {
+      throw new BadRequestException(`Category "${cleanName}" already exists`);
+    }
+    if (
+      data.monthlyBudgetLimit !== undefined &&
+      data.monthlyBudgetLimit !== null &&
+      (!Number.isFinite(Number(data.monthlyBudgetLimit)) || Number(data.monthlyBudgetLimit) < 0)
+    ) {
+      throw new BadRequestException('Category budget limit must be non-negative');
     }
     const cat = await this.prisma.category.create({
       data: {
         userId,
-        name: data.name.trim(),
+        name: cleanName,
         icon: data.icon || 'folder',
         color: data.color || '#6F4E37',
         monthlyBudgetLimit: data.monthlyBudgetLimit,
@@ -207,10 +221,31 @@ export class CategoriesService {
   ) {
     await this.findOne(userId, id);
     const updateData: Record<string, any> = {};
-    if (data.name !== undefined) updateData.name = data.name.trim();
+    if (data.name !== undefined) {
+      const cleanName = data.name.trim();
+      if (!cleanName) throw new BadRequestException('Category name cannot be empty');
+      const duplicate = await this.prisma.category.findFirst({
+        where: {
+          userId,
+          id: { not: id },
+          name: { equals: cleanName, mode: 'insensitive' },
+          deletedAt: null,
+        },
+      });
+      if (duplicate) throw new BadRequestException(`Category "${cleanName}" already exists`);
+      updateData.name = cleanName;
+    }
     if (data.icon !== undefined) updateData.icon = data.icon;
     if (data.color !== undefined) updateData.color = data.color;
-    if (data.monthlyBudgetLimit !== undefined) updateData.monthlyBudgetLimit = data.monthlyBudgetLimit;
+    if (data.monthlyBudgetLimit !== undefined) {
+      if (
+        data.monthlyBudgetLimit !== null &&
+        (!Number.isFinite(Number(data.monthlyBudgetLimit)) || Number(data.monthlyBudgetLimit) < 0)
+      ) {
+        throw new BadRequestException('Category budget limit must be non-negative');
+      }
+      updateData.monthlyBudgetLimit = data.monthlyBudgetLimit;
+    }
     if (data.isArchived !== undefined) updateData.isArchived = data.isArchived;
     if (data.sortOrder !== undefined) updateData.sortOrder = data.sortOrder;
 
@@ -222,6 +257,9 @@ export class CategoriesService {
 
   async deleteCategory(userId: string, id: string, reassignToId?: string) {
     await this.findOne(userId, id);
+    if (reassignToId && reassignToId === id) {
+      throw new BadRequestException('Cannot reassign category to itself');
+    }
     const expenseCount = await this.prisma.expense.count({
       where: { userId, categoryId: id, deletedAt: null },
     });
@@ -269,15 +307,27 @@ export class CategoriesService {
       sortOrder?: number;
     },
   ) {
-    if (!data.name?.trim() || !data.categoryId) {
+    if (!data?.name?.trim() || !data?.categoryId) {
       throw new BadRequestException('Category ID and sub-category name are required');
     }
     await this.findOne(userId, data.categoryId);
+    const cleanName = data.name.trim();
+    const duplicate = await this.prisma.subCategory.findFirst({
+      where: {
+        userId,
+        categoryId: data.categoryId,
+        name: { equals: cleanName, mode: 'insensitive' },
+        deletedAt: null,
+      },
+    });
+    if (duplicate) {
+      throw new BadRequestException(`Sub-category "${cleanName}" already exists`);
+    }
     return this.prisma.subCategory.create({
       data: {
         userId,
         categoryId: data.categoryId,
-        name: data.name.trim(),
+        name: cleanName,
         icon: data.icon || 'pricetag',
         color: data.color,
         sortOrder: data.sortOrder || 0,
@@ -300,7 +350,21 @@ export class CategoriesService {
     const existing = await this.prisma.subCategory.findFirst({ where: { id, userId, deletedAt: null } });
     if (!existing) throw new NotFoundException('Sub-category not found');
     const updateData: Record<string, any> = {};
-    if (data.name !== undefined) updateData.name = data.name.trim();
+    if (data.name !== undefined) {
+      const cleanName = data.name.trim();
+      if (!cleanName) throw new BadRequestException('Sub-category name cannot be empty');
+      const duplicate = await this.prisma.subCategory.findFirst({
+        where: {
+          userId,
+          categoryId: existing.categoryId,
+          id: { not: id },
+          name: { equals: cleanName, mode: 'insensitive' },
+          deletedAt: null,
+        },
+      });
+      if (duplicate) throw new BadRequestException(`Sub-category "${cleanName}" already exists`);
+      updateData.name = cleanName;
+    }
     if (data.icon !== undefined) updateData.icon = data.icon;
     if (data.color !== undefined) updateData.color = data.color;
     if (data.isArchived !== undefined) updateData.isArchived = data.isArchived;

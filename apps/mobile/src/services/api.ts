@@ -1,7 +1,7 @@
 import { Platform, NativeModules } from 'react-native';
 import Constants from 'expo-constants';
 import { File, Paths } from 'expo-file-system';
-import { enqueueMutation } from './syncQueue';
+import { enqueueMutation, setIdResolvedHandler } from './syncQueue';
 import { appStorage } from './storage';
 import {
   getServerStatus,
@@ -9,7 +9,10 @@ import {
   markServerOnline,
   wakeUpServer,
 } from './serverStatus';
-import { applyOptimisticMutationToCache } from './localOptimisticStore';
+import {
+  applyOptimisticMutationToCache,
+  replaceTempIdInCache,
+} from './localOptimisticStore';
 
 const AUTH_TOKEN_KEY = 'auth_token';
 let unauthorizedHandler: (() => void) | null = null;
@@ -207,6 +210,22 @@ function extractApiErrorMessage(rawText: string, status: number): string {
 
 export const DEFAULT_API_TIMEOUT_MS = 45000;
 
+function safeParseJson(raw?: string): Record<string, any> {
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+setIdResolvedHandler((tempId, realId) => {
+  if (replaceTempIdInCache(apiCache, tempId, realId)) {
+    void persistCacheToDisk();
+  }
+});
+
 function isQueueableMutation(method: string, endpoint: string): boolean {
   if (!['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) return false;
   if (endpoint.startsWith('/auth/') || endpoint === '/expenses/parse-text') return false;
@@ -275,7 +294,7 @@ export async function fetchFromApi<T>(
     void persistCacheToDisk();
     notifyDataSynced();
     void wakeUpServer(getApiBaseUrl);
-    const parsedBody = bodyStr ? JSON.parse(bodyStr) : {};
+    const parsedBody = safeParseJson(bodyStr);
     return { ...parsedBody, id: queued.id, _queuedOffline: true } as T;
   }
 
@@ -366,7 +385,7 @@ export async function fetchFromApi<T>(
       applyOptimisticMutationToCache(apiCache, endpoint, method, bodyStr, queued.id);
       void persistCacheToDisk();
       notifyDataSynced();
-      const parsedBody = bodyStr ? JSON.parse(bodyStr) : {};
+      const parsedBody = safeParseJson(bodyStr);
       return { ...parsedBody, id: queued.id, _queuedOffline: true } as T;
     }
 
@@ -379,4 +398,11 @@ export async function fetchFromApi<T>(
     }
     throw error;
   }
+}
+
+export function parseAmountInput(raw: string): number {
+  const cleaned = raw.replace(/,/g, '').trim();
+  if (!cleaned) return NaN;
+  const parsed = Number(cleaned);
+  return Number.isFinite(parsed) ? parsed : NaN;
 }

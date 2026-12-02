@@ -9,6 +9,7 @@ import {
   RefreshControl as RNRefreshControl,
   ScrollView,
   Platform,
+  Alert,
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
@@ -17,6 +18,7 @@ import { expenseService, ExpenseItem } from '../../features/expenses/expenseServ
 import { savingsService } from '../../services/savingsService';
 import { categoryService } from '../../services/categoryService';
 import { MonthScroller } from '../../components/MonthScroller';
+import { toLocalMonthKey } from '../../components/CalendarDatePickerModal';
 import { CategoryIcon } from '../../components/CategoryIcon';
 import { SignInPromptCard } from '../../components/SignInPromptCard';
 import { ServerSyncBanner } from '../../components/ServerSyncBanner';
@@ -34,7 +36,7 @@ export default function ExpensesScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
-  const currentMonthKey = new Date().toISOString().slice(0, 7);
+  const currentMonthKey = toLocalMonthKey();
   const [selectedMonth, setSelectedMonth] = useState(currentMonthKey);
 
   // Activity Tab: 'expenses' | 'saved' | 'all'
@@ -59,6 +61,7 @@ export default function ExpensesScreen() {
   const [savings, setSavings] = useState<SavedEntry[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadCategories = useCallback(() => {
     if (!isAuthenticated || !user?.id) {
@@ -89,9 +92,11 @@ export default function ExpensesScreen() {
     if (!isAuthenticated || !user?.id) {
       setExpenses([]);
       setSavings([]);
+      setLoadError(null);
       return;
     }
     try {
+      setLoadError(null);
       const [expData, savData] = await Promise.all([
         expenseService.getAll({
           month: selectedMonth,
@@ -103,10 +108,36 @@ export default function ExpensesScreen() {
       ]);
       setExpenses(expData);
       setSavings(savData);
-    } catch (e) {
-      console.log('Error loading ledger:', e);
+    } catch (e: any) {
+      setLoadError(e?.message || 'Unable to load ledger entries right now.');
     }
   }, [selectedMonth, selectedCategoryId, selectedSubCategoryId, debouncedSearch, authLoading, isAuthenticated, user?.id]);
+
+  const handleDeleteSavedEntry = (id: string, title: string) => {
+    const performDelete = async () => {
+      try {
+        await savingsService.delete(id);
+        try {
+          Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        } catch { }
+        await loadData();
+      } catch (e: any) {
+        Alert.alert('Delete Failed', e?.message || 'Could not remove saved entry.');
+      }
+    };
+
+    if (Platform.OS === 'web') {
+      if (typeof window !== 'undefined' && window.confirm(`Delete "${title}"?`)) {
+        void performDelete();
+      }
+      return;
+    }
+
+    Alert.alert('Delete Mindful Save', `Remove "${title}" from your ledger?`, [
+      { text: 'Cancel', style: 'cancel' },
+      { text: 'Delete', style: 'destructive', onPress: () => void performDelete() },
+    ]);
+  };
 
   useFocusEffect(
     useCallback(() => {
@@ -425,6 +456,17 @@ export default function ExpensesScreen() {
         </View>
       ) : null}
 
+      {isAuthenticated && loadError ? (
+        <View style={[styles.errorBanner, { backgroundColor: colors.dangerLight, borderColor: colors.danger }]}>
+          <Text style={[styles.errorBannerText, { color: colors.danger }]} numberOfLines={2}>
+            {loadError}
+          </Text>
+          <TouchableOpacity style={[styles.retryBtn, { backgroundColor: colors.danger }]} onPress={loadData}>
+            <Text style={styles.retryBtnText}>Retry</Text>
+          </TouchableOpacity>
+        </View>
+      ) : null}
+
       {activeTab === 'expenses' && (authLoading || isAuthenticated) ? (
         <FlatList
           data={expenses}
@@ -548,6 +590,13 @@ export default function ExpensesScreen() {
                 >
                   +₹{Math.round(item.amount).toLocaleString('en-IN')}
                 </Text>
+                <TouchableOpacity
+                  style={styles.savedDeleteBtn}
+                  onPress={() => handleDeleteSavedEntry(item.id, item.title)}
+                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                >
+                  <Ionicons name="trash-outline" size={14} color={colors.danger} />
+                </TouchableOpacity>
               </View>
             </View>
           )}
@@ -582,7 +631,11 @@ export default function ExpensesScreen() {
               <TouchableOpacity
                 style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
                 onPress={() => {
-                  if (!isSaved) router.push(`/expense/${item.id}`);
+                  if (isSaved) {
+                    handleDeleteSavedEntry(item.id, item.title);
+                  } else {
+                    router.push(`/expense/${item.id}`);
+                  }
                 }}
                 activeOpacity={0.7}
               >
@@ -908,6 +961,37 @@ const styles = StyleSheet.create({
   },
   addSaveBtnText: {
     fontSize: 12,
+    fontWeight: '700',
+    color: '#ffffff',
+  },
+  savedDeleteBtn: {
+    marginTop: 6,
+    padding: 4,
+  },
+  errorBanner: {
+    marginHorizontal: 14,
+    marginTop: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    borderRadius: theme.radius.md,
+    borderWidth: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  errorBannerText: {
+    flex: 1,
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  retryBtn: {
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: theme.radius.sm,
+  },
+  retryBtnText: {
+    fontSize: 11,
     fontWeight: '700',
     color: '#ffffff',
   },
