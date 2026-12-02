@@ -15,12 +15,11 @@ import {
   ScrollView,
   Platform,
 } from 'react-native';
-
-const KeyboardAvoidingView = RNKeyboardAvoidingView as any;
 import { Ionicons } from '@expo/vector-icons';
 import { useFocusEffect, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
-import { useTheme } from '../../context/ThemeContext';
+import { Investment, InvestmentSummary } from '@expense-tracker/shared';
+import { AmountText, LedgerCard, theme, useTheme } from '../../theme';
 import { useAuth } from '../../context/AuthContext';
 import { SignInPromptCard } from '../../components/SignInPromptCard';
 import { ServerSyncBanner } from '../../components/ServerSyncBanner';
@@ -30,38 +29,25 @@ import {
   toIsoDateString,
 } from '../../components/CalendarDatePickerModal';
 import { investmentService } from '../../services/investmentService';
-import { getApiBaseUrl, markApiCacheStale, parseAmountInput, subscribeDataSync } from '../../services/api';
+import {
+  getApiBaseUrl,
+  markApiCacheStale,
+  parseAmountInput,
+  subscribeDataSync,
+} from '../../services/api';
 import { triggerServerWakeAndSync } from '../../services/syncQueue';
-import { Investment, InvestmentSummary } from '@expense-tracker/shared';
+import { formatHoldingDuration, formatInr } from '../../utils/ledger';
 
+const KeyboardAvoidingView = RNKeyboardAvoidingView as any;
 const FlatList = RNFlatList as any;
 const RefreshControl = RNRefreshControl as any;
 
-const ASSET_ICONS: Record<string, { icon: any; colorKey: string; label: string }> = {
-  GOLD: { icon: 'cube', colorKey: 'gold', label: 'Gold' },
-  STOCK: { icon: 'trending-up', colorKey: 'stock', label: 'Stocks' },
-  BOND: { icon: 'shield-checkmark', colorKey: 'bond', label: 'Bonds' },
-  FD: { icon: 'lock-closed', colorKey: 'fd', label: 'FD' },
+const ASSET_CONFIG: Record<string, { icon: any; label: string }> = {
+  GOLD: { icon: 'cube-outline', label: 'Gold' },
+  STOCK: { icon: 'trending-up-outline', label: 'Stocks' },
+  BOND: { icon: 'shield-checkmark-outline', label: 'Bonds' },
+  FD: { icon: 'lock-closed-outline', label: 'FD' },
 };
-
-function formatHoldingPeriod(dateStr: string | Date): string {
-  const start = new Date(dateStr);
-  const now = new Date();
-  const diffTime = Math.max(0, now.getTime() - start.getTime());
-  const diffDays = Math.floor(diffTime / (1000 * 60 * 60 * 24));
-
-  if (diffDays < 30) {
-    return `${diffDays}d`;
-  }
-  const months = Math.floor(diffDays / 30.4375);
-  if (months < 12) {
-    const remDays = Math.floor(diffDays % 30.4375);
-    return remDays > 0 ? `${months}m ${remDays}d` : `${months}m`;
-  }
-  const years = Math.floor(months / 12);
-  const remMonths = months % 12;
-  return remMonths > 0 ? `${years}y ${remMonths}m` : `${years}y`;
-}
 
 export default function PortfolioScreen() {
   const router = useRouter();
@@ -224,66 +210,63 @@ export default function PortfolioScreen() {
   const totalGainLossPercent = summary?.totalGainLossPercent || 0;
   const isPositiveGain = totalGainLoss >= 0;
 
-  return (
-    <View style={[styles.container, { backgroundColor: colors.background }]}>
-      {/* Top Ledger Header Card */}
-      <View style={{ paddingHorizontal: 14, paddingTop: 6 }}>
-        <ServerSyncBanner />
-      </View>
-      <View style={[styles.headerCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-        <View style={styles.headerTopRow}>
-          <View>
-            <Text style={[styles.ledgerLabel, { color: colors.textMuted }]}>
+  const listHeader = (
+    <View style={styles.headerStack}>
+      <ServerSyncBanner />
+
+      {/* Classical Portfolio Valuation Card */}
+      <LedgerCard style={styles.summaryCard}>
+        <View style={styles.summaryTopRow}>
+          <View style={styles.summaryLeft}>
+            <Text style={[styles.eyebrow, { color: colors.textMuted }]}>
               PORTFOLIO VALUATION
             </Text>
-            <Text style={[styles.heroValuation, { color: colors.text }]}>
-              ₹{Math.round(totalCurrentValue).toLocaleString('en-IN')}
-            </Text>
+            <AmountText amount={totalCurrentValue} size="hero" tone="default" />
           </View>
 
           <TouchableOpacity
-            style={[styles.addInvestmentBtn, { backgroundColor: colors.primary }]}
+            style={[styles.newBtn, { backgroundColor: colors.brass }]}
             onPress={() => router.push('/(tabs)/add')}
-            activeOpacity={0.8}
+            activeOpacity={0.82}
           >
-            <Ionicons name="add" size={16} color="#fff" />
-            <Text style={styles.addInvestmentText}>New</Text>
+            <Ionicons name="add" size={16} color={colors.onPrimary} />
+            <Text style={[styles.newBtnText, { color: colors.onPrimary }]}>New</Text>
           </TouchableOpacity>
         </View>
 
-        <View style={[styles.hairlineDivider, { backgroundColor: colors.divider }]} />
+        <View style={[styles.hairline, { backgroundColor: colors.divider }]} />
 
-        <View style={styles.headerStatsRow}>
+        <View style={styles.statsRow}>
           <View style={styles.statCol}>
-            <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Capital Invested</Text>
-            <Text style={[styles.statValue, { color: colors.text }]}>
-              ₹{Math.round(totalInvested).toLocaleString('en-IN')}
+            <Text style={[styles.statLabel, { color: colors.textSecondary }]} numberOfLines={1}>
+              Capital Invested
             </Text>
+            <AmountText amount={totalInvested} size="md" />
           </View>
 
-          <View style={[styles.verticalDivider, { backgroundColor: colors.divider }]} />
+          <View style={[styles.vertDivider, { backgroundColor: colors.divider }]} />
 
           <View style={styles.statCol}>
-            <Text style={[styles.statLabel, { color: colors.textSecondary }]}>Unrealized Returns</Text>
+            <Text style={[styles.statLabel, { color: colors.textSecondary }]} numberOfLines={1}>
+              Unrealized Returns
+            </Text>
             <View style={styles.gainRow}>
-              <Text
-                style={[
-                  styles.statValueGain,
-                  { color: isPositiveGain ? colors.success : colors.danger },
-                ]}
-              >
-                {isPositiveGain ? '+' : ''}₹{Math.round(totalGainLoss).toLocaleString('en-IN')}
-              </Text>
+              <AmountText
+                amount={totalGainLoss}
+                showSign
+                tone={isPositiveGain ? 'savings' : 'expense'}
+                size="md"
+              />
               <View
                 style={[
-                  styles.percentBadge,
-                  { backgroundColor: isPositiveGain ? colors.successLight : colors.dangerLight },
+                  styles.pctBadge,
+                  { backgroundColor: isPositiveGain ? colors.savingsLight : colors.outflowLight },
                 ]}
               >
                 <Text
                   style={[
-                    styles.percentText,
-                    { color: isPositiveGain ? colors.success : colors.danger },
+                    styles.pctText,
+                    { color: isPositiveGain ? colors.savingsPrimary : colors.outflow },
                   ]}
                 >
                   {isPositiveGain ? '+' : ''}
@@ -293,12 +276,12 @@ export default function PortfolioScreen() {
             </View>
           </View>
         </View>
-      </View>
+      </LedgerCard>
 
-      {/* Asset Allocation Chips (4 Types) */}
-      <View style={styles.allocationRow}>
+      {/* 2x2 Asset Allocation Filter Grid (Gold, Stocks, Bonds, FD) */}
+      <View style={styles.assetGrid}>
         {(['GOLD', 'STOCK', 'BOND', 'FD'] as const).map((type) => {
-          const conf = ASSET_ICONS[type];
+          const conf = ASSET_CONFIG[type];
           const itemStat = summary?.assetBreakdown.find((b) => b.assetType === type);
           const val = itemStat?.currentValue || 0;
           const isSelected = selectedAssetType === type;
@@ -307,10 +290,10 @@ export default function PortfolioScreen() {
             <TouchableOpacity
               key={type}
               style={[
-                styles.assetCard,
+                styles.assetTile,
                 {
-                  backgroundColor: isSelected ? colors.primaryLight : colors.card,
-                  borderColor: isSelected ? colors.primary : colors.cardBorder,
+                  backgroundColor: isSelected ? colors.brassLight : colors.card,
+                  borderColor: isSelected ? colors.brass : colors.cardBorder,
                 },
               ]}
               onPress={() => {
@@ -319,140 +302,174 @@ export default function PortfolioScreen() {
                 } catch {}
                 setSelectedAssetType(isSelected ? 'ALL' : type);
               }}
-              activeOpacity={0.7}
+              activeOpacity={0.75}
             >
-              <View style={styles.assetHeader}>
-                <Ionicons
-                  name={conf.icon}
-                  size={15}
-                  color={isSelected ? colors.primary : colors.textSecondary}
-                />
-                <Text
-                  style={[
-                    styles.assetName,
-                    { color: isSelected ? colors.primary : colors.textSecondary },
-                  ]}
-                >
-                  {conf.label}
-                </Text>
+              <View style={styles.assetTileTop}>
+                <View style={styles.assetTitleGroup}>
+                  <Ionicons
+                    name={conf.icon}
+                    size={15}
+                    color={isSelected ? colors.brass : colors.textSecondary}
+                  />
+                  <Text
+                    style={[
+                      styles.assetLabel,
+                      { color: isSelected ? colors.brass : colors.textSecondary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {conf.label}
+                  </Text>
+                </View>
+                {itemStat?.count ? (
+                  <Text style={[styles.assetCount, { color: colors.textMuted }]}>
+                    {itemStat.count}
+                  </Text>
+                ) : null}
               </View>
-              <Text style={[styles.assetAmount, { color: colors.text }]} numberOfLines={1}>
-                ₹{Math.round(val).toLocaleString('en-IN')}
-              </Text>
+              <AmountText amount={val} size="md" tone={isSelected ? 'investment' : 'default'} />
             </TouchableOpacity>
           );
         })}
       </View>
 
-      {/* Filter and Date Row */}
-      <View style={[styles.filterBar, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-        <View style={styles.searchWrap}>
-          <Ionicons name="search" size={15} color={colors.textMuted} />
+      {/* Search & Date / Custom Range Filter Bar */}
+      <LedgerCard style={styles.filterCard}>
+        <View style={styles.searchRow}>
+          <Ionicons name="search-outline" size={16} color={colors.textMuted} />
           <TextInput
             style={[styles.searchInput, { color: colors.text }]}
-            placeholder="Search platform, plan..."
+            placeholder="Search platform or plan..."
             placeholderTextColor={colors.textMuted}
             value={search}
             onChangeText={setSearch}
           />
           {search ? (
             <TouchableOpacity onPress={() => setSearch('')}>
-              <Ionicons name="close-circle" size={15} color={colors.textMuted} />
+              <Ionicons name="close-circle" size={16} color={colors.textMuted} />
             </TouchableOpacity>
           ) : null}
         </View>
 
-        <View style={styles.dateFilterScroll}>
-          {(['ALL', '30D', '1Y', 'CUSTOM'] as const).map((df) => {
-            const isSel = selectedDateFilter === df;
-            const labels: Record<string, string> = {
-              ALL: 'All Time',
-              '30D': '30 Days',
-              '1Y': '1 Year',
-              CUSTOM: 'Custom',
-            };
-            return (
+        <View style={[styles.hairlineTight, { backgroundColor: colors.divider }]} />
+
+        <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+          <View style={styles.datePillsRow}>
+            {selectedAssetType !== 'ALL' ? (
               <TouchableOpacity
-                key={df}
                 style={[
                   styles.datePill,
-                  {
-                    backgroundColor: isSel ? colors.primary : 'transparent',
-                    borderColor: isSel ? colors.primary : colors.border,
-                  },
+                  { backgroundColor: colors.brassLight, borderColor: colors.brass },
                 ]}
-                onPress={() => {
-                  try {
-                    Haptics.selectionAsync();
-                  } catch {}
-                  setSelectedDateFilter(df);
-                }}
+                onPress={() => setSelectedAssetType('ALL')}
               >
-                <Text
-                  style={[
-                    styles.datePillText,
-                    { color: isSel ? '#ffffff' : colors.textSecondary },
-                  ]}
-                >
-                  {labels[df]}
+                <Text style={[styles.datePillText, { color: colors.brass }]}>
+                  {ASSET_CONFIG[selectedAssetType]?.label} ✕
                 </Text>
               </TouchableOpacity>
-            );
-          })}
-        </View>
-      </View>
+            ) : null}
 
-      {/* Custom Date Range Calendar Selectors if CUSTOM selected */}
-      {selectedDateFilter === 'CUSTOM' ? (
-        <View style={[styles.customDateRow, { backgroundColor: colors.cardElevated, borderColor: colors.borderLight }]}>
-          <TouchableOpacity
-            style={[styles.customDateBtn, { borderColor: colors.border, backgroundColor: colors.card }]}
-            onPress={() => {
-              Keyboard.dismiss();
-              setDatePickerField('start');
-            }}
-            activeOpacity={0.75}
-          >
-            <Ionicons name="calendar-outline" size={14} color={colors.accent} />
-            <Text
-              style={[
-                styles.customDateBtnText,
-                { color: customStartDate ? colors.text : colors.textMuted },
-              ]}
-              numberOfLines={1}
-            >
-              {formatReadableDate(customStartDate, 'Start Date')}
-            </Text>
-          </TouchableOpacity>
-          <Text style={{ color: colors.textMuted, fontSize: 12 }}>to</Text>
-          <TouchableOpacity
-            style={[styles.customDateBtn, { borderColor: colors.border, backgroundColor: colors.card }]}
-            onPress={() => {
-              Keyboard.dismiss();
-              setDatePickerField('end');
-            }}
-            activeOpacity={0.75}
-          >
-            <Ionicons name="calendar-outline" size={14} color={colors.accent} />
-            <Text
-              style={[
-                styles.customDateBtnText,
-                { color: customEndDate ? colors.text : colors.textMuted },
-              ]}
-              numberOfLines={1}
-            >
-              {formatReadableDate(customEndDate, 'End Date')}
-            </Text>
-          </TouchableOpacity>
-        </View>
-      ) : null}
+            {(['ALL', '30D', '1Y', 'CUSTOM'] as const).map((df) => {
+              const isSel = selectedDateFilter === df;
+              const labels: Record<string, string> = {
+                ALL: 'All Time',
+                '30D': '30 Days',
+                '1Y': '1 Year',
+                CUSTOM: 'Custom Range',
+              };
+              return (
+                <TouchableOpacity
+                  key={df}
+                  style={[
+                    styles.datePill,
+                    {
+                      backgroundColor: isSel ? colors.primary : colors.cardElevated,
+                      borderColor: isSel ? colors.primary : colors.border,
+                    },
+                  ]}
+                  onPress={() => {
+                    try {
+                      Haptics.selectionAsync();
+                    } catch {}
+                    setSelectedDateFilter(df);
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.datePillText,
+                      { color: isSel ? colors.onPrimary : colors.textSecondary },
+                    ]}
+                  >
+                    {labels[df]}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </ScrollView>
 
-      {/* Investment Ledger List */}
+        {selectedDateFilter === 'CUSTOM' ? (
+          <View style={styles.customDateRow}>
+            <TouchableOpacity
+              style={[
+                styles.customDateBtn,
+                { borderColor: colors.border, backgroundColor: colors.cardElevated },
+              ]}
+              onPress={() => {
+                Keyboard.dismiss();
+                setDatePickerField('start');
+              }}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="calendar-outline" size={14} color={colors.brass} />
+              <Text
+                style={[
+                  styles.customDateBtnText,
+                  { color: customStartDate ? colors.text : colors.textMuted },
+                ]}
+                numberOfLines={1}
+              >
+                {formatReadableDate(customStartDate, 'Start Date')}
+              </Text>
+            </TouchableOpacity>
+            <Text style={[styles.toText, { color: colors.textMuted }]}>to</Text>
+            <TouchableOpacity
+              style={[
+                styles.customDateBtn,
+                { borderColor: colors.border, backgroundColor: colors.cardElevated },
+              ]}
+              onPress={() => {
+                Keyboard.dismiss();
+                setDatePickerField('end');
+              }}
+              activeOpacity={0.75}
+            >
+              <Ionicons name="calendar-outline" size={14} color={colors.brass} />
+              <Text
+                style={[
+                  styles.customDateBtnText,
+                  { color: customEndDate ? colors.text : colors.textMuted },
+                ]}
+                numberOfLines={1}
+              >
+                {formatReadableDate(customEndDate, 'End Date')}
+              </Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+      </LedgerCard>
+    </View>
+  );
+
+  return (
+    <View style={[styles.container, { backgroundColor: colors.background }]}>
       <FlatList
         data={investments}
         keyExtractor={(item: Investment) => item.id}
+        ListHeaderComponent={listHeader}
         refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
         contentContainerStyle={styles.listContent}
+        keyboardShouldPersistTaps="handled"
         initialNumToRender={10}
         maxToRenderPerBatch={10}
         windowSize={5}
@@ -460,39 +477,39 @@ export default function PortfolioScreen() {
         ListEmptyComponent={
           loading || authLoading ? (
             <View style={styles.emptyContainer}>
-              <ActivityIndicator size="large" color={colors.primary} />
+              <ActivityIndicator size="large" color={colors.primaryInk} />
             </View>
           ) : !isAuthenticated ? (
             <SignInPromptCard
               title="Portfolio Locked"
-              subtitle="Sign in from Settings to track your personal gold, stocks, bonds, and FDs."
+              subtitle="Sign in from Settings to track your gold, stocks, bonds, and FDs."
             />
           ) : loadError ? (
-            <View style={styles.emptyContainer}>
-              <Ionicons name="cloud-offline-outline" size={38} color={colors.danger} />
-              <Text style={[styles.emptyText, { color: colors.textSecondary, textAlign: 'center' }]}>
-                {loadError}
-              </Text>
+            <LedgerCard style={styles.emptyCard}>
+              <Ionicons name="cloud-offline-outline" size={32} color={colors.danger} />
+              <Text style={[styles.emptyText, { color: colors.textSecondary }]}>{loadError}</Text>
               <TouchableOpacity
                 style={[styles.emptyBtn, { backgroundColor: colors.primary }]}
                 onPress={loadData}
               >
-                <Text style={styles.emptyBtnText}>Retry</Text>
+                <Text style={[styles.emptyBtnText, { color: colors.onPrimary }]}>Retry</Text>
               </TouchableOpacity>
-            </View>
+            </LedgerCard>
           ) : (
-            <View style={styles.emptyContainer}>
-              <Ionicons name="bar-chart-outline" size={38} color={colors.textMuted} />
+            <LedgerCard style={styles.emptyCard}>
+              <Ionicons name="bar-chart-outline" size={32} color={colors.textMuted} />
               <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-                No investments found in this filter.
+                No investments match this filter.
               </Text>
               <TouchableOpacity
-                style={[styles.emptyBtn, { backgroundColor: colors.primary }]}
+                style={[styles.emptyBtn, { backgroundColor: colors.brass }]}
                 onPress={() => router.push('/(tabs)/add')}
               >
-                <Text style={styles.emptyBtnText}>+ Record First Asset</Text>
+                <Text style={[styles.emptyBtnText, { color: colors.onPrimary }]}>
+                  + Record Asset
+                </Text>
               </TouchableOpacity>
-            </View>
+            </LedgerCard>
           )
         }
         renderItem={({ item }: { item: Investment }) => {
@@ -501,73 +518,79 @@ export default function PortfolioScreen() {
           const diff = curVal - invVal;
           const diffPercent = invVal > 0 ? (diff / invVal) * 100 : 0;
           const isProfitable = diff >= 0;
-          const holdingTime = formatHoldingPeriod(item.investedDate);
-          const iconConf = ASSET_ICONS[item.assetType] || ASSET_ICONS.STOCK;
+          const holdingDuration = formatHoldingDuration(item.investedDate);
+          const iconConf = ASSET_CONFIG[item.assetType] || ASSET_CONFIG.STOCK;
 
           return (
-            <TouchableOpacity
-              style={[styles.ledgerRow, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+            <LedgerCard
+              style={styles.itemCard}
               onPress={() => handleOpenDetail(item)}
-              activeOpacity={0.7}
             >
-              {/* Left Column: Asset Badge & Details */}
-              <View style={styles.rowLeft}>
+              <View style={styles.itemTopRow}>
                 <View
                   style={[
                     styles.assetBadgeBox,
-                    { backgroundColor: colors.cardElevated, borderColor: colors.borderLight },
+                    { backgroundColor: colors.brassLight, borderColor: colors.borderLight },
                   ]}
                 >
-                  <Ionicons name={iconConf.icon} size={18} color={colors.accent} />
+                  <Ionicons name={iconConf.icon} size={18} color={colors.brass} />
                 </View>
 
                 <View style={styles.rowInfo}>
-                  <Text style={[styles.planName, { color: colors.text }]} numberOfLines={1}>
+                  <Text
+                    style={[styles.planName, { color: colors.text }]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
                     {item.planName}
                   </Text>
-                  <View style={styles.subInfoRow}>
-                    <Text style={[styles.platformName, { color: colors.textSecondary }]} numberOfLines={1}>
-                      {item.platformName}
-                    </Text>
-                    <Text style={[styles.dotSep, { color: colors.textMuted }]}>•</Text>
-                    <View style={[styles.holdingPill, { backgroundColor: colors.cardElevated }]}>
-                      <Text style={[styles.holdingPillText, { color: colors.textMuted }]}>
-                        {holdingTime}
-                      </Text>
-                    </View>
-                    {item.unitLabel ? (
-                      <>
-                        <Text style={[styles.dotSep, { color: colors.textMuted }]}>•</Text>
-                        <Text style={[styles.unitText, { color: colors.textMuted }]}>
-                          {item.unitLabel}
-                        </Text>
-                      </>
-                    ) : null}
-                  </View>
+                  <Text
+                    style={[styles.platformMeta, { color: colors.textSecondary }]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
+                    {item.platformName} · {iconConf.label} · {holdingDuration}
+                  </Text>
+                </View>
+
+                <View style={styles.rowRight}>
+                  <AmountText amount={curVal} size="md" />
+                  <Text
+                    style={[
+                      styles.returnText,
+                      { color: isProfitable ? colors.savingsPrimary : colors.outflow },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {isProfitable ? '+' : ''}
+                    {diffPercent.toFixed(1)}%
+                  </Text>
                 </View>
               </View>
 
-              {/* Right Column: Numbers (Tabular Figures) */}
-              <View style={styles.rowRight}>
-                <Text style={[styles.currentValueText, { color: colors.text }]}>
-                  ₹{Math.round(curVal).toLocaleString('en-IN')}
-                </Text>
+              <View style={[styles.itemFooterDivider, { backgroundColor: colors.divider }]} />
+
+              <View style={styles.itemFooterRow}>
                 <Text
-                  style={[
-                    styles.returnText,
-                    { color: isProfitable ? colors.success : colors.danger },
-                  ]}
+                  style={[styles.footerMetaText, { color: colors.textSecondary }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
                 >
-                  {isProfitable ? '+' : ''}
-                  {diffPercent.toFixed(1)}%
+                  Invested {formatInr(invVal)}
+                  {item.unitLabel ? ` · ${item.unitLabel}` : ''}
                 </Text>
+
+                <View style={[styles.holdingPill, { backgroundColor: colors.cardElevated }]}>
+                  <Text style={[styles.holdingPillText, { color: colors.textSecondary }]}>
+                    Held {holdingDuration}
+                  </Text>
+                </View>
               </View>
-            </TouchableOpacity>
+            </LedgerCard>
           );
         }}
       />
 
-      {/* Calendar Selector for Custom Date Filter */}
       <CalendarDatePickerModal
         visible={datePickerField !== null}
         value={datePickerField === 'start' ? customStartDate : customEndDate}
@@ -592,19 +615,37 @@ export default function PortfolioScreen() {
       />
 
       {/* Valuation Update & Detail Modal */}
-      <Modal visible={modalVisible} transparent animationType="fade" onRequestClose={() => setModalVisible(false)}>
+      <Modal
+        visible={modalVisible}
+        transparent
+        animationType="fade"
+        onRequestClose={() => setModalVisible(false)}
+      >
         <KeyboardAvoidingView
           style={styles.modalOverlay}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
-          <View style={[styles.modalBox, { backgroundColor: colors.card, borderColor: colors.border }]}>
+          <View
+            style={[
+              styles.modalBox,
+              { backgroundColor: colors.card, borderColor: colors.cardBorder },
+            ]}
+          >
             <View style={styles.modalHeader}>
-              <View>
-                <Text style={[styles.modalTitle, { color: colors.text }]}>
+              <View style={styles.modalTitleWrap}>
+                <Text
+                  style={[styles.modalTitle, { color: colors.text }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
                   {selectedInv?.planName}
                 </Text>
-                <Text style={[styles.modalSubtitle, { color: colors.textSecondary }]}>
-                  {selectedInv?.platformName} • {selectedInv?.assetType}
+                <Text
+                  style={[styles.modalSubtitle, { color: colors.textSecondary }]}
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                >
+                  {selectedInv?.platformName} · {selectedInv?.assetType}
                 </Text>
               </View>
               <TouchableOpacity onPress={() => setModalVisible(false)}>
@@ -625,17 +666,28 @@ export default function PortfolioScreen() {
                     Invested Date
                   </Text>
                   <Text style={[styles.modalFieldValue, { color: colors.text }]}>
-                    {selectedInv?.investedDate ? formatReadableDate(String(selectedInv.investedDate).slice(0, 10)) : ''}
+                    {selectedInv?.investedDate
+                      ? formatReadableDate(String(selectedInv.investedDate).slice(0, 10))
+                      : '—'}
                   </Text>
                 </View>
 
                 <View style={styles.modalInfoRow}>
                   <Text style={[styles.modalFieldLabel, { color: colors.textSecondary }]}>
-                    Principal Amount
+                    Holding Duration
                   </Text>
                   <Text style={[styles.modalFieldValue, { color: colors.text }]}>
-                    ₹{Math.round(selectedInv?.investedAmount || 0).toLocaleString('en-IN')}
+                    {selectedInv?.investedDate
+                      ? formatHoldingDuration(selectedInv.investedDate)
+                      : '—'}
                   </Text>
+                </View>
+
+                <View style={styles.modalInfoRow}>
+                  <Text style={[styles.modalFieldLabel, { color: colors.textSecondary }]}>
+                    Principal Invested
+                  </Text>
+                  <AmountText amount={selectedInv?.investedAmount || 0} size="sm" />
                 </View>
 
                 {selectedInv?.interestOrRate ? (
@@ -660,9 +712,8 @@ export default function PortfolioScreen() {
                   </View>
                 ) : null}
 
-                {/* Editable Current Valuation */}
                 <View style={styles.editValuationBox}>
-                  <Text style={[styles.editValuationLabel, { color: colors.textSecondary }]}>
+                  <Text style={[styles.editValuationLabel, { color: colors.textMuted }]}>
                     UPDATE CURRENT VALUATION (₹)
                   </Text>
                   <TextInput
@@ -696,9 +747,11 @@ export default function PortfolioScreen() {
                 disabled={updatingValuation}
               >
                 {updatingValuation ? (
-                  <ActivityIndicator size="small" color="#fff" />
+                  <ActivityIndicator size="small" color={colors.onPrimary} />
                 ) : (
-                  <Text style={styles.saveValuationText}>Save Valuation</Text>
+                  <Text style={[styles.saveValuationText, { color: colors.onPrimary }]}>
+                    Save Valuation
+                  </Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -713,160 +766,158 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  headerCard: {
-    margin: 14,
-    marginBottom: 10,
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 16,
+  listContent: {
+    padding: theme.spacing.lg,
+    paddingBottom: 36,
+    gap: theme.spacing.md,
   },
-  headerTopRow: {
+  headerStack: {
+    gap: theme.spacing.md,
+  },
+  summaryCard: {
+    gap: 12,
+  },
+  summaryTopRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 12,
   },
-  ledgerLabel: {
+  summaryLeft: {
+    flex: 1,
+    minWidth: 0,
+    gap: 3,
+  },
+  eyebrow: {
     fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.1,
-    marginBottom: 4,
+    fontWeight: '700',
+    letterSpacing: 0.9,
+    textTransform: 'uppercase',
   },
-  heroValuation: {
-    fontSize: 26,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  addInvestmentBtn: {
+  newBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
     paddingHorizontal: 12,
-    paddingVertical: 7,
+    paddingVertical: 8,
     borderRadius: 8,
+    flexShrink: 0,
   },
-  addInvestmentText: {
-    color: '#ffffff',
+  newBtnText: {
     fontSize: 12,
     fontWeight: '700',
   },
-  hairlineDivider: {
+  hairline: {
     height: 1,
-    marginVertical: 12,
   },
-  headerStatsRow: {
+  hairlineTight: {
+    height: 1,
+  },
+  statsRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
   statCol: {
     flex: 1,
+    minWidth: 0,
+    gap: 3,
   },
   statLabel: {
     fontSize: 11,
     fontWeight: '500',
-    marginBottom: 2,
   },
-  statValue: {
-    fontSize: 15,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  verticalDivider: {
+  vertDivider: {
     width: 1,
-    height: 32,
+    height: 30,
     marginHorizontal: 12,
   },
   gainRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
+    flexWrap: 'wrap',
   },
-  statValueGain: {
-    fontSize: 15,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  percentBadge: {
+  pctBadge: {
     paddingHorizontal: 6,
     paddingVertical: 2,
-    borderRadius: 4,
+    borderRadius: 5,
   },
-  percentText: {
-    fontSize: 10,
-    fontWeight: '700',
-  },
-  allocationRow: {
-    flexDirection: 'row',
-    paddingHorizontal: 14,
-    gap: 8,
-    marginBottom: 10,
-  },
-  assetCard: {
-    flex: 1,
-    padding: 9,
-    borderRadius: 10,
-    borderWidth: 1,
-  },
-  assetHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    marginBottom: 4,
-  },
-  assetName: {
+  pctText: {
     fontSize: 11,
     fontWeight: '700',
-  },
-  assetAmount: {
-    fontSize: 13,
-    fontWeight: '800',
     fontVariant: ['tabular-nums'],
   },
-  filterBar: {
-    marginHorizontal: 14,
-    borderRadius: 10,
-    borderWidth: 1,
-    padding: 8,
-    gap: 8,
-    marginBottom: 10,
+  assetGrid: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 10,
   },
-  searchWrap: {
+  assetTile: {
+    width: '48.4%',
+    flexGrow: 1,
+    borderRadius: 12,
+    borderWidth: 1,
+    padding: 12,
+    gap: 6,
+  },
+  assetTileTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 6,
+  },
+  assetTitleGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flex: 1,
+    minWidth: 0,
+  },
+  assetLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  assetCount: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  filterCard: {
+    padding: 12,
+    gap: 10,
+  },
+  searchRow: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
-    paddingHorizontal: 4,
   },
   searchInput: {
     flex: 1,
     fontSize: 13,
     paddingVertical: 2,
   },
-  dateFilterScroll: {
+  datePillsRow: {
     flexDirection: 'row',
     gap: 6,
   },
   datePill: {
-    paddingHorizontal: 10,
-    paddingVertical: 4,
-    borderRadius: 6,
+    paddingHorizontal: 11,
+    paddingVertical: 6,
+    borderRadius: 9999,
     borderWidth: 1,
   },
   datePillText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   customDateRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    justifyContent: 'center',
     gap: 8,
-    marginHorizontal: 14,
-    marginBottom: 10,
-    padding: 8,
-    borderRadius: 8,
-    borderWidth: 1,
   },
   customDateBtn: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
@@ -880,106 +931,107 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
+    flexShrink: 1,
   },
-  listContent: {
-    paddingHorizontal: 14,
-    paddingBottom: 40,
-    gap: 8,
+  toText: {
+    fontSize: 11,
+    fontWeight: '600',
   },
-  ledgerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-    padding: 12,
-    borderRadius: 12,
-    borderWidth: 1,
-  },
-  rowLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
+  itemCard: {
+    padding: 14,
     gap: 10,
-    flex: 1,
+  },
+  itemTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
   },
   assetBadgeBox: {
-    width: 36,
-    height: 36,
-    borderRadius: 8,
+    width: 38,
+    height: 38,
+    borderRadius: 10,
     borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   rowInfo: {
     flex: 1,
+    minWidth: 0,
+    gap: 2,
   },
   planName: {
     fontSize: 14,
     fontWeight: '700',
-    marginBottom: 2,
   },
-  subInfoRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-  },
-  platformName: {
-    fontSize: 11,
-    fontWeight: '500',
-    maxWidth: 90,
-  },
-  dotSep: {
-    fontSize: 10,
-  },
-  holdingPill: {
-    paddingHorizontal: 5,
-    paddingVertical: 1,
-    borderRadius: 4,
-  },
-  holdingPillText: {
-    fontSize: 10,
-    fontWeight: '600',
-  },
-  unitText: {
-    fontSize: 10,
+  platformMeta: {
+    fontSize: 12,
+    fontVariant: ['tabular-nums'],
   },
   rowRight: {
     alignItems: 'flex-end',
     flexShrink: 0,
-    marginLeft: 8,
-  },
-  currentValueText: {
-    fontSize: 14,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-    marginBottom: 2,
+    gap: 2,
   },
   returnText: {
     fontSize: 11,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
+  itemFooterDivider: {
+    height: 1,
+  },
+  itemFooterRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  footerMetaText: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 12,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
+  holdingPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    flexShrink: 0,
+  },
+  holdingPillText: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+  },
   emptyContainer: {
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 48,
+  },
+  emptyCard: {
+    alignItems: 'center',
+    paddingVertical: 28,
     gap: 8,
   },
   emptyText: {
     fontSize: 13,
+    textAlign: 'center',
   },
   emptyBtn: {
-    marginTop: 8,
+    marginTop: 6,
     paddingHorizontal: 16,
-    paddingVertical: 8,
+    paddingVertical: 9,
     borderRadius: 8,
   },
   emptyBtnText: {
-    color: '#fff',
     fontSize: 12,
     fontWeight: '700',
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0,0,0,0.5)',
+    backgroundColor: 'rgba(18, 20, 23, 0.6)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 20,
@@ -993,7 +1045,12 @@ const styles = StyleSheet.create({
   modalHeader: {
     flexDirection: 'row',
     justifyContent: 'space-between',
-    alignItems: 'center',
+    alignItems: 'flex-start',
+    gap: 12,
+  },
+  modalTitleWrap: {
+    flex: 1,
+    minWidth: 0,
   },
   modalTitle: {
     fontSize: 16,
@@ -1014,6 +1071,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 12,
   },
   modalFieldLabel: {
     fontSize: 12,
@@ -1025,7 +1083,7 @@ const styles = StyleSheet.create({
   },
   editValuationBox: {
     marginTop: 6,
-    gap: 4,
+    gap: 6,
   },
   editValuationLabel: {
     fontSize: 10,
@@ -1034,9 +1092,9 @@ const styles = StyleSheet.create({
   },
   valuationInput: {
     borderWidth: 1,
-    borderRadius: 8,
+    borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingVertical: 10,
     fontSize: 16,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
@@ -1062,7 +1120,6 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   saveValuationText: {
-    color: '#fff',
     fontSize: 13,
     fontWeight: '700',
   },

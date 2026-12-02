@@ -12,12 +12,17 @@ import {
   KeyboardAvoidingView as RNKeyboardAvoidingView,
   Platform,
 } from 'react-native';
-
-const KeyboardAvoidingView = RNKeyboardAvoidingView as any;
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Category } from '@expense-tracker/shared';
-import { useTheme } from '../../context/ThemeContext';
+import {
+  AmountText,
+  LedgerCard,
+  LedgerRow,
+  SectionHeader,
+  theme,
+  useTheme,
+} from '../../theme';
 import { useAuth } from '../../context/AuthContext';
 import {
   getApiBaseUrl,
@@ -27,11 +32,18 @@ import {
   notifyDataSynced,
   subscribeDataSync,
 } from '../../services/api';
-import { flushSyncQueue, subscribeSyncState, triggerServerWakeAndSync } from '../../services/syncQueue';
+import {
+  flushSyncQueue,
+  subscribeSyncState,
+  triggerServerWakeAndSync,
+} from '../../services/syncQueue';
 import { categoryService } from '../../services/categoryService';
+import { budgetService } from '../../services/budgetService';
 import { expenseService } from '../../features/expenses/expenseService';
 import { BudgetPlannerSheet } from '../../components/BudgetPlannerSheet';
 import { toLocalMonthKey } from '../../components/CalendarDatePickerModal';
+
+const KeyboardAvoidingView = RNKeyboardAvoidingView as any;
 
 interface VendorRow {
   id: string;
@@ -56,6 +68,7 @@ export default function SettingsScreen() {
   const [budgetModalOpen, setBudgetModalOpen] = useState(false);
   const [categoriesModalOpen, setCategoriesModalOpen] = useState(false);
   const [vendorsModalOpen, setVendorsModalOpen] = useState(false);
+  const [defaultBudget, setDefaultBudget] = useState<number | null>(null);
   const [categories, setCategories] = useState<Category[]>([]);
   const [vendors, setVendors] = useState<VendorRow[]>([]);
   const [newCategoryName, setNewCategoryName] = useState('');
@@ -63,7 +76,8 @@ export default function SettingsScreen() {
   const [ledgerSaving, setLedgerSaving] = useState(false);
   const [exportingCsv, setExportingCsv] = useState(false);
 
-  // Diagnostics State
+  // Diagnostics State (collapsible)
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [testingPing, setTestingPing] = useState(false);
   const [pingResult, setPingResult] = useState<{
     status: 'idle' | 'success' | 'failed';
@@ -85,15 +99,20 @@ export default function SettingsScreen() {
     if (!isAuthenticated || !user?.id) {
       setCategories([]);
       setVendors([]);
+      setDefaultBudget(null);
       return;
     }
     try {
-      const [cats, vens] = await Promise.all([
+      const [cats, vens, budgetSummary] = await Promise.all([
         categoryService.getAll(),
         fetchFromApi<VendorRow[]>('/vendors'),
+        budgetService.getBudget(toLocalMonthKey()).catch(() => null),
       ]);
       setCategories(cats);
       setVendors(vens);
+      if (budgetSummary) {
+        setDefaultBudget(budgetSummary.totalBudget ?? 50000);
+      }
     } catch {
       // Directory refreshes silently on next open
     }
@@ -136,13 +155,13 @@ export default function SettingsScreen() {
         try {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         } catch {}
-        Alert.alert('Welcome Back', `Logged in as ${trimmedEmail}`);
+        Alert.alert('Welcome Back', `Signed in as ${trimmedEmail}`);
       } else {
         await register(trimmedEmail, password);
         try {
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
         } catch {}
-        Alert.alert('Account Created', `Registered and logged in as ${trimmedEmail}`);
+        Alert.alert('Account Created', `Registered and signed in as ${trimmedEmail}`);
       }
       setEmail('');
       setPassword('');
@@ -168,7 +187,7 @@ export default function SettingsScreen() {
       }
       return;
     }
-    Alert.alert('Sign Out', 'Are you sure you want to log out of this device?', [
+    Alert.alert('Sign Out', 'Are you sure you want to sign out of this device?', [
       { text: 'Cancel', style: 'cancel' },
       {
         text: 'Sign Out',
@@ -215,7 +234,7 @@ export default function SettingsScreen() {
       }
       return;
     }
-    Alert.alert('Remove Category', `Archive or delete "${cat.name}"?`, [
+    Alert.alert('Remove Category', `Remove "${cat.name}"?`, [
       { text: 'Cancel', style: 'cancel' },
       { text: 'Remove', style: 'destructive', onPress: () => void performDelete() },
     ]);
@@ -269,6 +288,9 @@ export default function SettingsScreen() {
 
   const handleExportCsv = async () => {
     setExportingCsv(true);
+    try {
+      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+    } catch {}
     try {
       await expenseService.shareCsv(toLocalMonthKey());
     } catch (e: any) {
@@ -332,7 +354,7 @@ export default function SettingsScreen() {
     } catch {
       Alert.alert(
         'Development / APK Build Required',
-        'Home screen widgets work in your EAS APK or development build (not Expo Go). Long-press your home screen to add "Quick Add (+)".',
+        'Home screen widgets work in your EAS APK or development build.',
       );
     }
   };
@@ -357,14 +379,11 @@ export default function SettingsScreen() {
       Alert.alert(
         'Cloud Sync Complete',
         result.synced > 0
-          ? `Pushed ${result.synced} queued update(s) to Neon DB.`
-          : 'All entries are already up to date in Neon DB.',
+          ? `Pushed ${result.synced} queued update(s).`
+          : 'All entries are up to date.',
       );
     } else {
-      Alert.alert(
-        'Sync Deferred',
-        `${result.remaining} update(s) still queued and will auto-retry every 3 hours.`,
-      );
+      Alert.alert('Sync Deferred', `${result.remaining} update(s) still queued.`);
     }
   };
 
@@ -382,148 +401,102 @@ export default function SettingsScreen() {
         automaticallyAdjustKeyboardInsets
         showsVerticalScrollIndicator={false}
       >
-      {/* 1. Account & Authentication Card */}
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-        <View style={styles.cardHeader}>
-          <Ionicons name="person-circle-outline" size={20} color={colors.primary} />
-          <Text style={[styles.cardTitle, { color: colors.text }]}>Ledger Account & Vault</Text>
-        </View>
+        {/* 1. Sign Up / Login / Profile Card */}
+        <LedgerCard style={styles.card}>
+          <SectionHeader
+            eyebrow="LEDGER VAULT"
+            title={isAuthenticated ? 'Account Profile' : 'Sign In or Create Account'}
+          />
 
-        {isAuthenticated && user ? (
-          <View style={styles.profileBox}>
-            <View style={styles.profileTop}>
-              <View style={[styles.avatarBox, { backgroundColor: colors.primary }]}>
-                <Text style={styles.avatarText}>
-                  {user.email ? user.email.slice(0, 2).toUpperCase() : 'ME'}
-                </Text>
-              </View>
-              <View style={styles.profileDetails}>
-                <Text style={[styles.profileEmail, { color: colors.text }]} numberOfLines={1}>
-                  {user.email}
-                </Text>
-                <View style={styles.badgeRow}>
-                  <View style={[styles.verifiedBadge, { backgroundColor: colors.successLight }]}>
-                    <Ionicons name="shield-checkmark" size={12} color={colors.success} />
-                    <Text style={[styles.verifiedBadgeText, { color: colors.success }]}>
-                      Encrypted Vault Active
+          {isAuthenticated && user ? (
+            <View style={styles.profileBox}>
+              <View style={styles.profileTop}>
+                <View style={[styles.avatarBox, { backgroundColor: colors.primary }]}>
+                  <Text style={[styles.avatarText, { color: colors.onPrimary }]}>
+                    {user.email ? user.email.slice(0, 2).toUpperCase() : 'ME'}
+                  </Text>
+                </View>
+                <View style={styles.profileDetails}>
+                  <Text
+                    style={[styles.profileEmail, { color: colors.text }]}
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                  >
+                    {user.email}
+                  </Text>
+                  <View style={[styles.verifiedBadge, { backgroundColor: colors.savingsLight }]}>
+                    <Ionicons name="shield-checkmark" size={12} color={colors.savingsPrimary} />
+                    <Text style={[styles.verifiedBadgeText, { color: colors.savingsPrimary }]}>
+                      Private Ledger Active
                     </Text>
                   </View>
                 </View>
               </View>
-            </View>
-
-            <TouchableOpacity
-              style={[styles.logoutBtn, { borderColor: colors.border }]}
-              onPress={handleLogout}
-            >
-              <Ionicons name="log-out-outline" size={16} color={colors.danger} />
-              <Text style={[styles.logoutBtnText, { color: colors.danger }]}>Sign Out</Text>
-            </TouchableOpacity>
-          </View>
-        ) : (
-          <View style={styles.authBox}>
-            <View style={[styles.authModeTrack, { backgroundColor: colors.cardElevated, borderColor: colors.borderLight }]}>
-              <TouchableOpacity
-                style={[
-                  styles.authModeBtn,
-                  authMode === 'login' && { backgroundColor: colors.card },
-                ]}
-                onPress={() => {
-                  setAuthMode('login');
-                  setPassword('');
-                  setConfirmPassword('');
-                }}
-              >
-                <Text
-                  style={[
-                    styles.authModeText,
-                    { color: authMode === 'login' ? colors.primary : colors.textSecondary },
-                  ]}
-                >
-                  Sign In
-                </Text>
-              </TouchableOpacity>
 
               <TouchableOpacity
-                style={[
-                  styles.authModeBtn,
-                  authMode === 'register' && { backgroundColor: colors.card },
-                ]}
-                onPress={() => {
-                  setAuthMode('register');
-                  setPassword('');
-                  setConfirmPassword('');
-                }}
+                style={[styles.logoutBtn, { borderColor: colors.border }]}
+                onPress={handleLogout}
+                activeOpacity={0.78}
               >
-                <Text
-                  style={[
-                    styles.authModeText,
-                    { color: authMode === 'register' ? colors.primary : colors.textSecondary },
-                  ]}
-                >
-                  Create Account
-                </Text>
+                <Ionicons name="log-out-outline" size={16} color={colors.outflow} />
+                <Text style={[styles.logoutBtnText, { color: colors.outflow }]}>Sign Out</Text>
               </TouchableOpacity>
             </View>
-
-            <View style={styles.authInputs}>
-              <TextInput
-                style={[
-                  styles.authInput,
-                  {
-                    color: colors.text,
-                    backgroundColor: colors.inputBackground,
-                    borderColor: colors.inputBorder,
-                  },
-                ]}
-                placeholder="Email address"
-                placeholderTextColor={colors.textMuted}
-                keyboardType="email-address"
-                autoCapitalize="none"
-                returnKeyType="next"
-                onSubmitEditing={() => passwordInputRef.current?.focus()}
-                value={email}
-                onChangeText={setEmail}
-              />
+          ) : (
+            <View style={styles.authBox}>
               <View
                 style={[
-                  styles.passwordRow,
-                  {
-                    backgroundColor: colors.inputBackground,
-                    borderColor: colors.inputBorder,
-                  },
+                  styles.authModeTrack,
+                  { backgroundColor: colors.cardElevated, borderColor: colors.borderLight },
                 ]}
               >
-                <TextInput
-                  ref={passwordInputRef}
-                  style={[styles.passwordInput, { color: colors.text }]}
-                  placeholder="Password"
-                  placeholderTextColor={colors.textMuted}
-                  secureTextEntry={!showPassword}
-                  returnKeyType={authMode === 'register' ? 'next' : 'done'}
-                  onSubmitEditing={() => {
-                    if (authMode === 'register') confirmPasswordInputRef.current?.focus();
-                    else void handleAuthSubmit();
-                  }}
-                  value={password}
-                  onChangeText={setPassword}
-                />
                 <TouchableOpacity
-                  style={styles.eyeBtn}
-                  onPress={() => setShowPassword((prev) => !prev)}
-                  hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  style={[
+                    styles.authModeBtn,
+                    authMode === 'login' && { backgroundColor: colors.card },
+                  ]}
+                  onPress={() => {
+                    setAuthMode('login');
+                    setPassword('');
+                    setConfirmPassword('');
+                  }}
                 >
-                  <Ionicons
-                    name={showPassword ? 'eye-off-outline' : 'eye-outline'}
-                    size={18}
-                    color={colors.textMuted}
-                  />
+                  <Text
+                    style={[
+                      styles.authModeText,
+                      { color: authMode === 'login' ? colors.primaryInk : colors.textSecondary },
+                    ]}
+                  >
+                    Sign In
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[
+                    styles.authModeBtn,
+                    authMode === 'register' && { backgroundColor: colors.card },
+                  ]}
+                  onPress={() => {
+                    setAuthMode('register');
+                    setPassword('');
+                    setConfirmPassword('');
+                  }}
+                >
+                  <Text
+                    style={[
+                      styles.authModeText,
+                      {
+                        color: authMode === 'register' ? colors.primaryInk : colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    Sign Up
+                  </Text>
                 </TouchableOpacity>
               </View>
 
-              {authMode === 'register' ? (
+              <View style={styles.authInputs}>
                 <TextInput
-                  ref={confirmPasswordInputRef}
                   style={[
                     styles.authInput,
                     {
@@ -532,322 +505,343 @@ export default function SettingsScreen() {
                       borderColor: colors.inputBorder,
                     },
                   ]}
-                  placeholder="Confirm password"
+                  placeholder="Email address"
                   placeholderTextColor={colors.textMuted}
-                  secureTextEntry={!showPassword}
-                  returnKeyType="done"
-                  onSubmitEditing={() => void handleAuthSubmit()}
-                  value={confirmPassword}
-                  onChangeText={setConfirmPassword}
+                  keyboardType="email-address"
+                  autoCapitalize="none"
+                  returnKeyType="next"
+                  onSubmitEditing={() => passwordInputRef.current?.focus()}
+                  value={email}
+                  onChangeText={setEmail}
                 />
+
+                <View
+                  style={[
+                    styles.passwordRow,
+                    {
+                      backgroundColor: colors.inputBackground,
+                      borderColor: colors.inputBorder,
+                    },
+                  ]}
+                >
+                  <TextInput
+                    ref={passwordInputRef}
+                    style={[styles.passwordInput, { color: colors.text }]}
+                    placeholder="Password"
+                    placeholderTextColor={colors.textMuted}
+                    secureTextEntry={!showPassword}
+                    returnKeyType={authMode === 'register' ? 'next' : 'done'}
+                    onSubmitEditing={() => {
+                      if (authMode === 'register') confirmPasswordInputRef.current?.focus();
+                      else void handleAuthSubmit();
+                    }}
+                    value={password}
+                    onChangeText={setPassword}
+                  />
+                  <TouchableOpacity
+                    style={styles.eyeBtn}
+                    onPress={() => setShowPassword((prev) => !prev)}
+                    hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+                  >
+                    <Ionicons
+                      name={showPassword ? 'eye-off-outline' : 'eye-outline'}
+                      size={18}
+                      color={colors.textMuted}
+                    />
+                  </TouchableOpacity>
+                </View>
+
+                {authMode === 'register' ? (
+                  <TextInput
+                    ref={confirmPasswordInputRef}
+                    style={[
+                      styles.authInput,
+                      {
+                        color: colors.text,
+                        backgroundColor: colors.inputBackground,
+                        borderColor: colors.inputBorder,
+                      },
+                    ]}
+                    placeholder="Confirm password"
+                    placeholderTextColor={colors.textMuted}
+                    secureTextEntry={!showPassword}
+                    returnKeyType="done"
+                    onSubmitEditing={() => void handleAuthSubmit()}
+                    value={confirmPassword}
+                    onChangeText={setConfirmPassword}
+                  />
+                ) : null}
+
+                <TouchableOpacity
+                  style={[styles.authSubmitBtn, { backgroundColor: colors.primary }]}
+                  onPress={handleAuthSubmit}
+                  disabled={authSubmitting}
+                  activeOpacity={0.85}
+                >
+                  {authSubmitting ? (
+                    <ActivityIndicator size="small" color={colors.onPrimary} />
+                  ) : (
+                    <Text style={[styles.authSubmitText, { color: colors.onPrimary }]}>
+                      {authMode === 'login' ? 'Sign In' : 'Create Account'}
+                    </Text>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          )}
+        </LedgerCard>
+
+        {/* 2. Theme Switcher */}
+        <LedgerCard style={styles.card}>
+          <SectionHeader eyebrow="APPEARANCE" title="Ledger Theme" />
+
+          <View
+            style={[
+              styles.themeSegmentTrack,
+              { backgroundColor: colors.cardElevated, borderColor: colors.borderLight },
+            ]}
+          >
+            {(
+              [
+                { key: 'light', label: 'Light', icon: 'sunny-outline' },
+                { key: 'dark', label: 'Dark', icon: 'moon-outline' },
+                { key: 'system', label: 'System', icon: 'phone-portrait-outline' },
+              ] as const
+            ).map((opt) => {
+              const isSel = themeMode === opt.key;
+              return (
+                <TouchableOpacity
+                  key={opt.key}
+                  style={[styles.themeSegmentBtn, isSel && { backgroundColor: colors.card }]}
+                  onPress={() => {
+                    try {
+                      Haptics.selectionAsync();
+                    } catch {}
+                    setThemeMode(opt.key);
+                  }}
+                >
+                  <Ionicons
+                    name={opt.icon}
+                    size={14}
+                    color={
+                      isSel
+                        ? opt.key === 'light'
+                          ? colors.brass
+                          : colors.primaryInk
+                        : colors.textSecondary
+                    }
+                  />
+                  <Text
+                    style={[
+                      styles.themeSegmentText,
+                      { color: isSel ? colors.text : colors.textSecondary },
+                    ]}
+                    numberOfLines={1}
+                  >
+                    {opt.label}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+        </LedgerCard>
+
+        {/* 3. Ledger Setup & 1-Tap CSV Export (Authenticated) */}
+        {isAuthenticated ? (
+          <LedgerCard style={styles.card}>
+            <SectionHeader eyebrow="LEDGER SETUP" title="Budget, Directory & Export" />
+
+            <View style={styles.ledgerRowsWrap}>
+              <LedgerRow
+                title="Default Monthly Budget"
+                subtitle="Target cap & category allocations"
+                left={
+                  <View style={[styles.rowIconBox, { backgroundColor: colors.primaryLight }]}>
+                    <Ionicons name="wallet-outline" size={17} color={colors.primaryInk} />
+                  </View>
+                }
+                right={
+                  defaultBudget !== null ? (
+                    defaultBudget === 0 ? (
+                      <Text style={[styles.noCapText, { color: colors.textMuted }]}>No Cap</Text>
+                    ) : (
+                      <AmountText amount={defaultBudget} size="sm" tone="primary" />
+                    )
+                  ) : (
+                    <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
+                  )
+                }
+                showDivider
+                onPress={() => setBudgetModalOpen(true)}
+              />
+
+              <LedgerRow
+                title="Categories"
+                subtitle={`${categories.length} active spending heads`}
+                left={
+                  <View style={[styles.rowIconBox, { backgroundColor: colors.cardElevated }]}>
+                    <Ionicons name="pricetags-outline" size={17} color={colors.text} />
+                  </View>
+                }
+                right={<Ionicons name="chevron-forward" size={16} color={colors.textMuted} />}
+                showDivider
+                onPress={() => setCategoriesModalOpen(true)}
+              />
+
+              <LedgerRow
+                title="Vendors"
+                subtitle={`${vendors.length} saved merchants & payees`}
+                left={
+                  <View style={[styles.rowIconBox, { backgroundColor: colors.cardElevated }]}>
+                    <Ionicons name="storefront-outline" size={17} color={colors.text} />
+                  </View>
+                }
+                right={<Ionicons name="chevron-forward" size={16} color={colors.textMuted} />}
+                showDivider
+                onPress={() => setVendorsModalOpen(true)}
+              />
+
+              <LedgerRow
+                title={exportingCsv ? 'Preparing CSV...' : 'Export Monthly CSV'}
+                subtitle={`1-tap export for ${toLocalMonthKey()}`}
+                left={
+                  <View style={[styles.rowIconBox, { backgroundColor: colors.brassLight }]}>
+                    {exportingCsv ? (
+                      <ActivityIndicator size="small" color={colors.brass} />
+                    ) : (
+                      <Ionicons name="download-outline" size={17} color={colors.brass} />
+                    )}
+                  </View>
+                }
+                right={<Ionicons name="share-outline" size={16} color={colors.brass} />}
+                onPress={exportingCsv ? undefined : handleExportCsv}
+                style={{ paddingBottom: 2 }}
+              />
+            </View>
+          </LedgerCard>
+        ) : null}
+
+        {/* 4. Sync & Server Diagnostics (Collapsible) */}
+        <LedgerCard style={styles.card}>
+          <TouchableOpacity
+            style={styles.diagToggleRow}
+            onPress={() => setShowDiagnostics((prev) => !prev)}
+            activeOpacity={0.75}
+          >
+            <View style={styles.diagToggleLeft}>
+              <Ionicons name="cloud-done-outline" size={18} color={colors.primaryInk} />
+              <View style={styles.diagToggleText}>
+                <Text style={[styles.diagTitle, { color: colors.text }]} numberOfLines={1}>
+                  Sync & Server Diagnostics
+                </Text>
+                <Text style={[styles.diagSub, { color: colors.textSecondary }]} numberOfLines={1}>
+                  {syncState.pendingCount} pending · Auto-sync active
+                </Text>
+              </View>
+            </View>
+            <Ionicons
+              name={showDiagnostics ? 'chevron-up' : 'chevron-down'}
+              size={16}
+              color={colors.textMuted}
+            />
+          </TouchableOpacity>
+
+          {showDiagnostics ? (
+            <View style={[styles.diagBody, { borderTopColor: colors.divider }]}>
+              <View style={styles.diagRow}>
+                <Text style={[styles.diagLabel, { color: colors.textSecondary }]}>Endpoint</Text>
+                <Text
+                  style={[styles.diagValue, { color: colors.text }]}
+                  numberOfLines={1}
+                  ellipsizeMode="middle"
+                >
+                  {baseUrl}
+                </Text>
+              </View>
+              <View style={styles.diagRow}>
+                <Text style={[styles.diagLabel, { color: colors.textSecondary }]}>Queued</Text>
+                <Text style={[styles.diagValue, { color: colors.text }]}>
+                  {syncState.pendingCount} update(s)
+                </Text>
+              </View>
+
+              <View style={styles.diagActionRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.pingBtn,
+                    { backgroundColor: colors.primary },
+                    testingPing && { opacity: 0.6 },
+                  ]}
+                  onPress={handlePing}
+                  disabled={testingPing}
+                >
+                  {testingPing ? (
+                    <ActivityIndicator size="small" color={colors.onPrimary} />
+                  ) : (
+                    <Ionicons name="pulse-outline" size={15} color={colors.onPrimary} />
+                  )}
+                  <Text style={[styles.pingBtnText, { color: colors.onPrimary }]}>
+                    {testingPing ? 'Pinging...' : 'Test Server'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.purgeBtn, { borderColor: colors.border }]}
+                  onPress={handleManualSync}
+                  disabled={syncState.syncing}
+                >
+                  <Text style={[styles.purgeBtnText, { color: colors.primaryInk }]}>
+                    {syncState.syncing ? 'Syncing...' : 'Sync Now'}
+                  </Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={[styles.purgeBtn, { borderColor: colors.border }]}
+                  onPress={handleClearCache}
+                >
+                  <Text style={[styles.purgeBtnText, { color: colors.textSecondary }]}>
+                    {cacheCleared ? 'Purged' : 'Clear Cache'}
+                  </Text>
+                </TouchableOpacity>
+              </View>
+
+              {pingResult.status === 'success' ? (
+                <View style={[styles.diagStatusBox, { backgroundColor: colors.savingsLight }]}>
+                  <Ionicons name="checkmark-circle" size={15} color={colors.savingsPrimary} />
+                  <Text style={[styles.diagStatusText, { color: colors.savingsPrimary }]}>
+                    {pingResult.message}
+                  </Text>
+                </View>
               ) : null}
 
-              <TouchableOpacity
-                style={[styles.authSubmitBtn, { backgroundColor: colors.primary }]}
-                onPress={handleAuthSubmit}
-                disabled={authSubmitting}
-                activeOpacity={0.85}
-              >
-                {authSubmitting ? (
-                  <ActivityIndicator size="small" color="#fff" />
-                ) : (
-                  <Text style={styles.authSubmitText}>
-                    {authMode === 'login' ? 'Sign In to Ledger' : 'Create Encrypted Vault'}
+              {pingResult.status === 'failed' ? (
+                <View style={[styles.diagStatusBox, { backgroundColor: colors.outflowLight }]}>
+                  <Ionicons name="alert-circle" size={15} color={colors.outflow} />
+                  <Text style={[styles.diagStatusText, { color: colors.outflow }]}>
+                    {pingResult.message}
                   </Text>
-                )}
-              </TouchableOpacity>
-            </View>
-          </View>
-        )}
-      </View>
-
-      {/* 2. Appearance & Classical Theme Toggle */}
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-        <View style={styles.cardHeader}>
-          <Ionicons name="color-palette-outline" size={20} color={colors.primary} />
-          <Text style={[styles.cardTitle, { color: colors.text }]}>Appearance & Theme</Text>
-        </View>
-
-        <Text style={[styles.sectionSubtitle, { color: colors.textSecondary }]}>
-          Classical Financial Ledger Styling
-        </Text>
-
-        <View style={[styles.themeSegmentTrack, { backgroundColor: colors.cardElevated, borderColor: colors.borderLight }]}>
-          <TouchableOpacity
-            style={[
-              styles.themeSegmentBtn,
-              themeMode === 'light' && { backgroundColor: colors.card },
-            ]}
-            onPress={() => {
-              try {
-                Haptics.selectionAsync();
-              } catch {}
-              setThemeMode('light');
-            }}
-          >
-            <Ionicons
-              name="sunny"
-              size={14}
-              color={themeMode === 'light' ? colors.gold : colors.textSecondary}
-            />
-            <Text
-              style={[
-                styles.themeSegmentText,
-                { color: themeMode === 'light' ? colors.text : colors.textSecondary },
-              ]}
-            >
-              Light (Passbook)
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.themeSegmentBtn,
-              themeMode === 'dark' && { backgroundColor: colors.card },
-            ]}
-            onPress={() => {
-              try {
-                Haptics.selectionAsync();
-              } catch {}
-              setThemeMode('dark');
-            }}
-          >
-            <Ionicons
-              name="moon"
-              size={14}
-              color={themeMode === 'dark' ? colors.primary : colors.textSecondary}
-            />
-            <Text
-              style={[
-                styles.themeSegmentText,
-                { color: themeMode === 'dark' ? colors.text : colors.textSecondary },
-              ]}
-            >
-              Dark (Midnight)
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.themeSegmentBtn,
-              themeMode === 'system' && { backgroundColor: colors.card },
-            ]}
-            onPress={() => {
-              try {
-                Haptics.selectionAsync();
-              } catch {}
-              setThemeMode('system');
-            }}
-          >
-            <Ionicons
-              name="phone-portrait-outline"
-              size={14}
-              color={themeMode === 'system' ? colors.text : colors.textSecondary}
-            />
-            <Text
-              style={[
-                styles.themeSegmentText,
-                { color: themeMode === 'system' ? colors.text : colors.textSecondary },
-              ]}
-            >
-              System
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* 3. LAN & Server Diagnostics */}
-      <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-        <View style={styles.cardHeader}>
-          <Ionicons name="wifi-outline" size={20} color={colors.primary} />
-          <Text style={[styles.cardTitle, { color: colors.text }]}>LAN & Server Diagnostics</Text>
-        </View>
-
-        <View style={styles.diagInfo}>
-          <View style={styles.diagRow}>
-            <Text style={[styles.diagLabel, { color: colors.textSecondary }]}>Active Endpoint</Text>
-            <Text style={[styles.diagValue, { color: colors.text }]} numberOfLines={1}>
-              {baseUrl}
-            </Text>
-          </View>
-          <View style={styles.diagRow}>
-            <Text style={[styles.diagLabel, { color: colors.textSecondary }]}>TCP Timeout</Text>
-            <Text style={[styles.diagValue, { color: colors.text }]}>45.0s (Cold-Start Safe)</Text>
-          </View>
-          <View style={styles.diagRow}>
-            <Text style={[styles.diagLabel, { color: colors.textSecondary }]}>Database</Text>
-            <Text style={[styles.diagValue, { color: colors.text }]}>PostgreSQL (Neon Cloud)</Text>
-          </View>
-          <View style={styles.diagRow}>
-            <Text style={[styles.diagLabel, { color: colors.textSecondary }]}>Auto-Sync Interval</Text>
-            <Text style={[styles.diagValue, { color: colors.text }]}>
-              Every 3h ({syncState.pendingCount} pending)
-            </Text>
-          </View>
-
-          <View style={styles.diagActionRow}>
-            <TouchableOpacity
-              style={[styles.pingBtn, { backgroundColor: colors.primary }, testingPing && { opacity: 0.6 }]}
-              onPress={handlePing}
-              disabled={testingPing}
-            >
-              {testingPing ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <Ionicons name="pulse" size={15} color="#fff" />
-              )}
-              <Text style={styles.pingBtnText}>
-                {testingPing ? 'Pinging...' : 'Test Server'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.purgeBtn, { borderColor: colors.border }]}
-              onPress={handleManualSync}
-              disabled={syncState.syncing}
-            >
-              <Text style={[styles.purgeBtnText, { color: colors.primary }]}>
-                {syncState.syncing ? 'Syncing...' : 'Sync Now'}
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.purgeBtn, { borderColor: colors.border }]}
-              onPress={handleClearCache}
-            >
-              <Text style={[styles.purgeBtnText, { color: colors.textSecondary }]}>
-                {cacheCleared ? 'Purged!' : 'Purge Cache'}
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {pingResult.status === 'success' ? (
-            <View style={[styles.diagStatusSuccess, { backgroundColor: colors.successLight }]}>
-              <Ionicons name="checkmark-circle" size={15} color={colors.success} />
-              <Text style={[styles.diagStatusSuccessText, { color: colors.success }]}>
-                {pingResult.message}
-              </Text>
+                </View>
+              ) : null}
             </View>
           ) : null}
+        </LedgerCard>
 
-          {pingResult.status === 'failed' ? (
-            <View style={[styles.diagStatusFailed, { backgroundColor: colors.dangerLight }]}>
-              <Ionicons name="alert-circle" size={15} color={colors.danger} />
-              <Text style={[styles.diagStatusFailedText, { color: colors.danger }]}>
-                {pingResult.message}
+        {Platform.OS === 'android' ? (
+          <LedgerCard style={styles.card}>
+            <SectionHeader eyebrow="LAUNCHER" title="Quick Add Widget" />
+            <TouchableOpacity
+              style={[styles.authSubmitBtn, { backgroundColor: colors.primary }]}
+              onPress={handlePinWidget}
+              activeOpacity={0.85}
+            >
+              <Text style={[styles.authSubmitText, { color: colors.onPrimary }]}>
+                Pin 1×1 Quick Add Widget
               </Text>
-            </View>
-          ) : null}
-        </View>
-      </View>
-
-      {/* 4. Ledger Controls (Authenticated) */}
-      {isAuthenticated ? (
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <View style={styles.cardHeader}>
-            <Ionicons name="book-outline" size={20} color={colors.primary} />
-            <Text style={[styles.cardTitle, { color: colors.text }]}>Ledger Controls</Text>
-          </View>
-          <Text style={[styles.sectionSubtitle, { color: colors.textSecondary }]}>
-            Configure monthly spending caps, categories, merchants, and CSV backups.
-          </Text>
-
-          <View style={styles.controlList}>
-            <TouchableOpacity
-              style={[styles.controlRow, { borderColor: colors.borderLight, backgroundColor: colors.cardElevated }]}
-              onPress={() => setBudgetModalOpen(true)}
-              activeOpacity={0.8}
-            >
-              <View style={styles.controlLeft}>
-                <Ionicons name="wallet-outline" size={18} color={colors.primary} />
-                <View>
-                  <Text style={[styles.controlTitle, { color: colors.text }]}>Monthly Budget Planner</Text>
-                  <Text style={[styles.controlSub, { color: colors.textSecondary }]}>
-                    Set total or category caps (0 = no cap)
-                  </Text>
-                </View>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
             </TouchableOpacity>
+          </LedgerCard>
+        ) : null}
 
-            <TouchableOpacity
-              style={[styles.controlRow, { borderColor: colors.borderLight, backgroundColor: colors.cardElevated }]}
-              onPress={() => setCategoriesModalOpen(true)}
-              activeOpacity={0.8}
-            >
-              <View style={styles.controlLeft}>
-                <Ionicons name="pricetags-outline" size={18} color={colors.primary} />
-                <View>
-                  <Text style={[styles.controlTitle, { color: colors.text }]}>Categories ({categories.length})</Text>
-                  <Text style={[styles.controlSub, { color: colors.textSecondary }]}>
-                    Add or remove custom spending heads
-                  </Text>
-                </View>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.controlRow, { borderColor: colors.borderLight, backgroundColor: colors.cardElevated }]}
-              onPress={() => setVendorsModalOpen(true)}
-              activeOpacity={0.8}
-            >
-              <View style={styles.controlLeft}>
-                <Ionicons name="storefront-outline" size={18} color={colors.primary} />
-                <View>
-                  <Text style={[styles.controlTitle, { color: colors.text }]}>Vendors Directory ({vendors.length})</Text>
-                  <Text style={[styles.controlSub, { color: colors.textSecondary }]}>
-                    Manage saved merchants & payees
-                  </Text>
-                </View>
-              </View>
-              <Ionicons name="chevron-forward" size={16} color={colors.textMuted} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.controlRow, { borderColor: colors.borderLight, backgroundColor: colors.cardElevated }]}
-              onPress={handleExportCsv}
-              disabled={exportingCsv}
-              activeOpacity={0.8}
-            >
-              <View style={styles.controlLeft}>
-                <Ionicons name="download-outline" size={18} color={colors.primary} />
-                <View>
-                  <Text style={[styles.controlTitle, { color: colors.text }]}>
-                    {exportingCsv ? 'Preparing CSV...' : 'Export Monthly CSV'}
-                  </Text>
-                  <Text style={[styles.controlSub, { color: colors.textSecondary }]}>
-                    Share or download {toLocalMonthKey()} expenses
-                  </Text>
-                </View>
-              </View>
-              <Ionicons name="share-outline" size={16} color={colors.textMuted} />
-            </TouchableOpacity>
-          </View>
-        </View>
-      ) : null}
-
-      {/* 5. Android Home Screen Widget */}
-      {Platform.OS === 'android' ? (
-        <View style={[styles.card, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <View style={styles.cardHeader}>
-            <Ionicons name="apps-outline" size={20} color={colors.primary} />
-            <Text style={[styles.cardTitle, { color: colors.text }]}>Home Screen Quick Widget</Text>
-          </View>
-          <Text style={[styles.sectionSubtitle, { color: colors.textSecondary }]}>
-            Pin the 1×1 + quick-add button directly to your Android home screen (EAS APK / dev build).
-          </Text>
-          <TouchableOpacity
-            style={[styles.authSubmitBtn, { backgroundColor: colors.primary }]}
-            onPress={handlePinWidget}
-            activeOpacity={0.85}
-          >
-            <Text style={styles.authSubmitText}>Pin Quick Add Widget</Text>
-          </TouchableOpacity>
-        </View>
-      ) : null}
-
-      <View style={{ height: 40 }} />
+        <View style={{ height: 24 }} />
       </ScrollView>
 
       <BudgetPlannerSheet
@@ -858,6 +852,7 @@ export default function SettingsScreen() {
         onBudgetUpdated={() => {
           markApiCacheStale();
           notifyDataSynced();
+          void loadLedgerDirectory();
         }}
       />
 
@@ -869,7 +864,12 @@ export default function SettingsScreen() {
         onRequestClose={() => setCategoriesModalOpen(false)}
       >
         <View style={styles.modalBackdrop}>
-          <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.card, borderColor: colors.cardBorder },
+            ]}
+          >
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: colors.text }]}>Categories</Text>
               <TouchableOpacity onPress={() => setCategoriesModalOpen(false)}>
@@ -881,7 +881,11 @@ export default function SettingsScreen() {
               <TextInput
                 style={[
                   styles.modalAddInput,
-                  { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
+                  {
+                    color: colors.text,
+                    backgroundColor: colors.inputBackground,
+                    borderColor: colors.inputBorder,
+                  },
                 ]}
                 placeholder="New category name..."
                 placeholderTextColor={colors.textMuted}
@@ -895,7 +899,9 @@ export default function SettingsScreen() {
                 onPress={() => void handleCreateCategory()}
                 disabled={ledgerSaving}
               >
-                <Text style={styles.modalAddBtnText}>{ledgerSaving ? '...' : 'Add'}</Text>
+                <Text style={[styles.modalAddBtnText, { color: colors.onPrimary }]}>
+                  {ledgerSaving ? '...' : 'Add'}
+                </Text>
               </TouchableOpacity>
             </View>
 
@@ -906,8 +912,15 @@ export default function SettingsScreen() {
                 </Text>
               ) : (
                 categories.map((cat) => (
-                  <View key={cat.id} style={[styles.modalItemRow, { borderBottomColor: colors.borderLight }]}>
-                    <Text style={[styles.modalItemName, { color: colors.text }]} numberOfLines={1}>
+                  <View
+                    key={cat.id}
+                    style={[styles.modalItemRow, { borderBottomColor: colors.divider }]}
+                  >
+                    <Text
+                      style={[styles.modalItemName, { color: colors.text }]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                    >
                       {cat.name}
                     </Text>
                     <TouchableOpacity onPress={() => handleDeleteCategory(cat)}>
@@ -929,7 +942,12 @@ export default function SettingsScreen() {
         onRequestClose={() => setVendorsModalOpen(false)}
       >
         <View style={styles.modalBackdrop}>
-          <View style={[styles.modalCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+          <View
+            style={[
+              styles.modalCard,
+              { backgroundColor: colors.card, borderColor: colors.cardBorder },
+            ]}
+          >
             <View style={styles.modalHeader}>
               <Text style={[styles.modalTitle, { color: colors.text }]}>Vendors Directory</Text>
               <TouchableOpacity onPress={() => setVendorsModalOpen(false)}>
@@ -941,7 +959,11 @@ export default function SettingsScreen() {
               <TextInput
                 style={[
                   styles.modalAddInput,
-                  { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
+                  {
+                    color: colors.text,
+                    backgroundColor: colors.inputBackground,
+                    borderColor: colors.inputBorder,
+                  },
                 ]}
                 placeholder="New merchant or payee..."
                 placeholderTextColor={colors.textMuted}
@@ -955,7 +977,9 @@ export default function SettingsScreen() {
                 onPress={() => void handleCreateVendor()}
                 disabled={ledgerSaving}
               >
-                <Text style={styles.modalAddBtnText}>{ledgerSaving ? '...' : 'Add'}</Text>
+                <Text style={[styles.modalAddBtnText, { color: colors.onPrimary }]}>
+                  {ledgerSaving ? '...' : 'Add'}
+                </Text>
               </TouchableOpacity>
             </View>
 
@@ -966,8 +990,15 @@ export default function SettingsScreen() {
                 </Text>
               ) : (
                 vendors.map((v) => (
-                  <View key={v.id} style={[styles.modalItemRow, { borderBottomColor: colors.borderLight }]}>
-                    <Text style={[styles.modalItemName, { color: colors.text }]} numberOfLines={1}>
+                  <View
+                    key={v.id}
+                    style={[styles.modalItemRow, { borderBottomColor: colors.divider }]}
+                  >
+                    <Text
+                      style={[styles.modalItemName, { color: colors.text }]}
+                      numberOfLines={1}
+                      ellipsizeMode="tail"
+                    >
                       {v.name}
                     </Text>
                     <TouchableOpacity onPress={() => handleDeleteVendor(v)}>
@@ -986,25 +1017,12 @@ export default function SettingsScreen() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  content: { padding: 14, gap: 14 },
+  content: {
+    padding: theme.spacing.lg,
+    gap: theme.spacing.md,
+  },
   card: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 16,
-  },
-  cardHeader: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 12,
-  },
-  cardTitle: {
-    fontSize: 15,
-    fontWeight: '800',
-  },
-  sectionSubtitle: {
-    fontSize: 12,
-    marginBottom: 10,
+    gap: 12,
   },
   profileBox: {
     gap: 12,
@@ -1015,29 +1033,28 @@ const styles = StyleSheet.create({
     gap: 12,
   },
   avatarBox: {
-    width: 44,
-    height: 44,
-    borderRadius: 12,
+    width: 42,
+    height: 42,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
+    flexShrink: 0,
   },
   avatarText: {
-    color: '#ffffff',
-    fontSize: 16,
+    fontSize: 15,
     fontWeight: '800',
   },
   profileDetails: {
     flex: 1,
+    minWidth: 0,
+    gap: 4,
   },
   profileEmail: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
-    marginBottom: 3,
-  },
-  badgeRow: {
-    flexDirection: 'row',
   },
   verifiedBadge: {
+    alignSelf: 'flex-start',
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
@@ -1047,17 +1064,16 @@ const styles = StyleSheet.create({
   },
   verifiedBadgeText: {
     fontSize: 11,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   logoutBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
-    paddingVertical: 9,
+    paddingVertical: 10,
     borderRadius: 8,
     borderWidth: 1,
-    marginTop: 4,
   },
   logoutBtnText: {
     fontSize: 13,
@@ -1070,12 +1086,12 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderRadius: 8,
     borderWidth: 1,
-    padding: 2,
+    padding: 3,
     gap: 4,
   },
   authModeBtn: {
     flex: 1,
-    paddingVertical: 6,
+    paddingVertical: 7,
     alignItems: 'center',
     borderRadius: 6,
   },
@@ -1085,23 +1101,37 @@ const styles = StyleSheet.create({
   },
   authInputs: {
     gap: 8,
-    marginTop: 4,
   },
   authInput: {
     borderWidth: 1,
     borderRadius: 8,
     paddingHorizontal: 12,
-    paddingVertical: 9,
+    paddingVertical: 10,
     fontSize: 13,
   },
+  passwordRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 8,
+    paddingHorizontal: 12,
+  },
+  passwordInput: {
+    flex: 1,
+    paddingVertical: 10,
+    fontSize: 13,
+  },
+  eyeBtn: {
+    paddingLeft: 8,
+    paddingVertical: 6,
+  },
   authSubmitBtn: {
-    paddingVertical: 11,
+    paddingVertical: 12,
     borderRadius: 8,
     alignItems: 'center',
     marginTop: 2,
   },
   authSubmitText: {
-    color: '#ffffff',
     fontSize: 13,
     fontWeight: '700',
   },
@@ -1114,38 +1144,84 @@ const styles = StyleSheet.create({
   },
   themeSegmentBtn: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 7,
-    borderRadius: 8,
+    paddingVertical: 8,
+    borderRadius: 7,
     gap: 5,
   },
   themeSegmentText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
-  diagInfo: {
+  ledgerRowsWrap: {
+    marginTop: -4,
+  },
+  rowIconBox: {
+    width: 34,
+    height: 34,
+    borderRadius: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  noCapText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  diagToggleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 10,
+  },
+  diagToggleLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  diagToggleText: {
+    flex: 1,
+    minWidth: 0,
+  },
+  diagTitle: {
+    fontSize: 14,
+    fontWeight: '700',
+  },
+  diagSub: {
+    fontSize: 11,
+    marginTop: 1,
+    fontVariant: ['tabular-nums'],
+  },
+  diagBody: {
+    borderTopWidth: 1,
+    paddingTop: 12,
     gap: 8,
   },
   diagRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    gap: 12,
   },
   diagLabel: {
     fontSize: 12,
+    flexShrink: 0,
   },
   diagValue: {
     fontSize: 12,
-    fontWeight: '700',
-    maxWidth: '55%',
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+    flex: 1,
     textAlign: 'right',
   },
   diagActionRow: {
     flexDirection: 'row',
     gap: 8,
-    marginTop: 6,
+    marginTop: 4,
   },
   pingBtn: {
     flex: 1,
@@ -1157,12 +1233,11 @@ const styles = StyleSheet.create({
     borderRadius: 8,
   },
   pingBtnText: {
-    color: '#fff',
     fontSize: 12,
     fontWeight: '700',
   },
   purgeBtn: {
-    paddingHorizontal: 12,
+    paddingHorizontal: 11,
     paddingVertical: 9,
     borderRadius: 8,
     borderWidth: 1,
@@ -1173,76 +1248,23 @@ const styles = StyleSheet.create({
     fontSize: 12,
     fontWeight: '600',
   },
-  diagStatusSuccess: {
+  diagStatusBox: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 6,
     padding: 8,
-    borderRadius: 6,
-    marginTop: 4,
-  },
-  diagStatusSuccessText: {
-    fontSize: 12,
-    fontWeight: '600',
-  },
-  diagStatusFailed: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    padding: 8,
-    borderRadius: 6,
-    marginTop: 4,
-  },
-  diagStatusFailedText: {
-    fontSize: 11,
-    fontWeight: '500',
-  },
-  passwordRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    borderWidth: 1,
     borderRadius: 8,
-    paddingHorizontal: 12,
-  },
-  passwordInput: {
-    flex: 1,
-    paddingVertical: 9,
-    fontSize: 13,
-  },
-  eyeBtn: {
-    paddingLeft: 8,
-    paddingVertical: 6,
-  },
-  controlList: {
-    gap: 8,
     marginTop: 2,
   },
-  controlRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    borderWidth: 1,
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 11,
-  },
-  controlLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
+  diagStatusText: {
+    fontSize: 12,
+    fontWeight: '600',
     flex: 1,
-  },
-  controlTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-  },
-  controlSub: {
-    fontSize: 11,
-    marginTop: 1,
+    fontVariant: ['tabular-nums'],
   },
   modalBackdrop: {
     flex: 1,
-    backgroundColor: 'rgba(31, 21, 18, 0.55)',
+    backgroundColor: 'rgba(18, 20, 23, 0.6)',
     justifyContent: 'center',
     padding: 18,
   },
@@ -1282,7 +1304,6 @@ const styles = StyleSheet.create({
     alignItems: 'center',
   },
   modalAddBtnText: {
-    color: '#fff',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1300,11 +1321,12 @@ const styles = StyleSheet.create({
     justifyContent: 'space-between',
     paddingVertical: 10,
     borderBottomWidth: 1,
+    gap: 10,
   },
   modalItemName: {
     flex: 1,
+    minWidth: 0,
     fontSize: 13,
     fontWeight: '600',
-    marginRight: 10,
   },
 });

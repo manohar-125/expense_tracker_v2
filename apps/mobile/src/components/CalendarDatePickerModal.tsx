@@ -409,6 +409,7 @@ const styles = StyleSheet.create({
   monthLabelText: {
     fontSize: 14,
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   monthGrid: {
     flexDirection: 'row',

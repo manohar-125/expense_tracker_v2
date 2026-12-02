@@ -12,8 +12,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Category, SubCategory } from '@expense-tracker/shared';
 import { categoryService } from '../services/categoryService';
-import { theme } from '../theme/colors';
-import { useTheme } from '../context/ThemeContext';
+import { getCategoryStyle, useTheme } from '../theme';
 
 interface HierarchicalCategoryPickerProps {
   categories: Category[];
@@ -48,10 +47,9 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
   const handleSelectHighLevel = (cat: Category) => {
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch { }
+    } catch {}
     if (onSelectCategory) onSelectCategory(cat.id);
 
-    // Auto-select first or "General" sub-category if current selection doesn't belong
     const subs = cat.subCategories || [];
     const general = subs.find((s) => s.name.toLowerCase() === 'general');
     const targetSubId = general ? general.id : subs.length > 0 ? subs[0].id : null;
@@ -66,7 +64,7 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
   const handleSelectLowLevel = (sub: SubCategory) => {
     try {
       Haptics.selectionAsync();
-    } catch { }
+    } catch {}
     if (onSelectSubCategory) onSelectSubCategory(sub.id);
     if (onSelect) onSelect(selectedCategoryId, sub.id);
   };
@@ -83,11 +81,12 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
       setCreatingSub(false);
       try {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } catch { }
+      } catch {}
       if (onCategoryAdded) {
         onCategoryAdded();
       }
-      onSelectSubCategory(created.id);
+      if (onSelectSubCategory) onSelectSubCategory(created.id);
+      if (onSelect) onSelect(activeCategory.id, created.id);
     } catch (e) {
       console.error('Failed to create subcategory', e);
     } finally {
@@ -97,8 +96,7 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
 
   return (
     <View style={styles.container}>
-      {/* High-Level Categories */}
-      <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>Category (High-Level)</Text>
+      <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>CATEGORY</Text>
       <ScrollView
         horizontal
         showsHorizontalScrollIndicator={false}
@@ -106,8 +104,7 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
       >
         {categories.map((cat) => {
           const isSelected = cat.id === selectedCategoryId;
-          const catColor = colors.accent;
-          const catIcon = (cat.icon as any) || 'folder';
+          const styleInfo = getCategoryStyle(cat.name, cat.icon || undefined, colors);
 
           return (
             <TouchableOpacity
@@ -116,9 +113,8 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
                 styles.categoryCard,
                 isSelected
                   ? {
-                      borderColor: catColor,
+                      borderColor: effectiveAccent,
                       backgroundColor: colors.primaryLight,
-                      borderWidth: 1.5,
                     }
                   : {
                       borderColor: colors.cardBorder,
@@ -126,18 +122,18 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
                     },
               ]}
               onPress={() => handleSelectHighLevel(cat)}
-              activeOpacity={0.7}
+              activeOpacity={0.75}
             >
               <View
                 style={[
                   styles.iconBadge,
-                  { backgroundColor: isSelected ? catColor : colors.cardElevated },
+                  { backgroundColor: isSelected ? effectiveAccent : colors.cardElevated },
                 ]}
               >
                 <Ionicons
-                  name={catIcon}
-                  size={18}
-                  color={isSelected ? '#ffffff' : catColor}
+                  name={styleInfo.icon as any}
+                  size={16}
+                  color={isSelected ? colors.onPrimary : colors.primaryInk}
                 />
               </View>
               <Text
@@ -155,24 +151,28 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
         })}
       </ScrollView>
 
-      {/* Low-Level Sub-Categories */}
       {Boolean(activeCategory) ? (
         <View style={[styles.subCategoryWrapper, { borderTopColor: colors.divider }]}>
           <View style={styles.subHeaderRow}>
-            <Text style={[styles.subSectionLabel, { color: colors.textSecondary }]}>
-              Sub-Category in {activeCategory?.name}
+            <Text
+              style={[styles.subSectionLabel, { color: colors.textMuted }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              SUB-CATEGORY · {activeCategory?.name}
             </Text>
             <TouchableOpacity
               style={styles.addInlineBtn}
               onPress={() => setCreatingSub(!creatingSub)}
+              hitSlop={{ top: 6, bottom: 6, left: 6, right: 6 }}
             >
               <Ionicons
-                name={creatingSub ? 'close-circle' : 'add-circle-outline'}
-                size={16}
-                color={effectiveAccent}
+                name={creatingSub ? 'close-circle-outline' : 'add-circle-outline'}
+                size={15}
+                color={colors.primaryInk}
               />
-              <Text style={[styles.addInlineBtnText, { color: effectiveAccent }]}>
-                {creatingSub ? 'Cancel' : '+ New Sub'}
+              <Text style={[styles.addInlineBtnText, { color: colors.primaryInk }]}>
+                {creatingSub ? 'Cancel' : 'New Sub'}
               </Text>
             </TouchableOpacity>
           </View>
@@ -200,9 +200,9 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
                 disabled={savingSub}
               >
                 {savingSub ? (
-                  <ActivityIndicator size="small" color="#fff" />
+                  <ActivityIndicator size="small" color={colors.onPrimary} />
                 ) : (
-                  <Text style={styles.inlineSaveBtnText}>Add</Text>
+                  <Text style={[styles.inlineSaveBtnText, { color: colors.onPrimary }]}>Add</Text>
                 )}
               </TouchableOpacity>
             </View>
@@ -226,19 +226,20 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
                           borderColor: effectiveAccent,
                         }
                       : {
-                          backgroundColor: colors.cardElevated,
-                          borderColor: colors.border,
+                          backgroundColor: colors.card,
+                          borderColor: colors.cardBorder,
                         },
                   ]}
                   onPress={() => handleSelectLowLevel(sub)}
-                  activeOpacity={0.7}
+                  activeOpacity={0.75}
                 >
                   <Text
                     style={[
                       styles.subChipText,
-                      { color: isSelected ? '#ffffff' : colors.textSecondary },
+                      { color: isSelected ? colors.onPrimary : colors.textSecondary },
                       isSelected && { fontWeight: '700' },
                     ]}
+                    numberOfLines={1}
                   >
                     {sub.name}
                   </Text>
@@ -254,114 +255,106 @@ export const HierarchicalCategoryPicker: React.FC<HierarchicalCategoryPickerProp
 
 const styles = StyleSheet.create({
   container: {
-    marginVertical: 4,
+    gap: 8,
   },
   sectionLabel: {
-    fontSize: 11,
+    fontSize: 10,
     fontWeight: '700',
+    letterSpacing: 0.8,
     textTransform: 'uppercase',
-    color: theme.colors.textSecondary,
-    marginBottom: 8,
-    letterSpacing: 0.5,
   },
   highLevelScroll: {
-    paddingRight: 16,
+    paddingRight: 8,
     gap: 8,
     flexDirection: 'row',
   },
   categoryCard: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingVertical: 10,
-    paddingHorizontal: 14,
-    borderRadius: 14,
+    paddingVertical: 8,
+    paddingHorizontal: 11,
+    borderRadius: 10,
     borderWidth: 1,
-    minWidth: 120,
   },
   iconBadge: {
-    width: 32,
-    height: 32,
-    borderRadius: 10,
+    width: 28,
+    height: 28,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
     marginRight: 8,
   },
   categoryCardText: {
-    fontSize: 13,
+    fontSize: 12,
     fontWeight: '600',
-    color: theme.colors.text,
   },
   subCategoryWrapper: {
-    marginTop: 10,
+    marginTop: 4,
     paddingTop: 10,
     borderTopWidth: 1,
-    borderTopColor: theme.colors.divider,
+    gap: 8,
   },
   subHeaderRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
-    marginBottom: 8,
+    gap: 8,
   },
   subSectionLabel: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: theme.colors.textSecondary,
+    flex: 1,
+    minWidth: 0,
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.6,
     textTransform: 'uppercase',
-    letterSpacing: 0.4,
   },
   addInlineBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
+    flexShrink: 0,
   },
   addInlineBtnText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   inlineCreateBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    marginBottom: 10,
     gap: 8,
   },
   inlineInput: {
     flex: 1,
-    backgroundColor: theme.colors.inputBackground,
     borderWidth: 1,
-    borderColor: theme.colors.inputBorder,
-    borderRadius: 10,
+    borderRadius: 8,
     paddingHorizontal: 12,
     paddingVertical: 8,
     fontSize: 13,
-    color: theme.colors.text,
   },
   inlineSaveBtn: {
-    paddingHorizontal: 16,
+    paddingHorizontal: 14,
     paddingVertical: 9,
-    borderRadius: 10,
+    borderRadius: 8,
     alignItems: 'center',
     justifyContent: 'center',
   },
   inlineSaveBtnText: {
-    color: '#ffffff',
     fontSize: 12,
     fontWeight: '700',
   },
   lowLevelScroll: {
     gap: 8,
-    paddingRight: 16,
+    paddingRight: 8,
     flexDirection: 'row',
   },
   subChip: {
-    paddingVertical: 7,
-    paddingHorizontal: 14,
-    borderRadius: 20,
+    paddingVertical: 6,
+    paddingHorizontal: 12,
+    borderRadius: 9999,
     borderWidth: 1,
   },
   subChipText: {
     fontSize: 12,
     fontWeight: '500',
-    color: theme.colors.textSecondary,
   },
 });

@@ -19,8 +19,7 @@ import * as Haptics from 'expo-haptics';
 import { Category } from '@expense-tracker/shared';
 import { fetchFromApi, parseAmountInput, subscribeDataSync } from '../../services/api';
 import { categoryService } from '../../services/categoryService';
-import { theme } from '../../theme/colors';
-import { useTheme } from '../../context/ThemeContext';
+import { LedgerCard, theme, useTheme } from '../../theme';
 import { ExpenseItem, expenseService } from './expenseService';
 import { HierarchicalCategoryPicker } from '../../components/HierarchicalCategoryPicker';
 import {
@@ -29,6 +28,12 @@ import {
   toIsoDateString,
 } from '../../components/CalendarDatePickerModal';
 import { useAuth } from '../../context/AuthContext';
+import {
+  composeNotesWithGst,
+  extractGstFromNotes,
+  formatInr,
+  roundCurrency,
+} from '../../utils/ledger';
 
 const KeyboardAvoidingView = RNKeyboardAvoidingView as any;
 
@@ -43,6 +48,8 @@ interface ExpenseFormProps {
   submitLabel?: string;
 }
 
+const GST_RATES = [5, 12, 18, 28];
+
 export const ExpenseForm: React.FC<ExpenseFormProps> = ({
   initialValues,
   onSubmit,
@@ -54,7 +61,12 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
   const [categories, setCategories] = useState<Category[]>([]);
   const [vendors, setVendors] = useState<Vendor[]>([]);
 
-  // Amount entered by user
+  const parsedInitialGst = useMemo(
+    () => extractGstFromNotes(initialValues?.notes),
+    [initialValues?.notes],
+  );
+
+  // 3-second essential fields
   const initialAmount = initialValues?.amount;
   const [amountStr, setAmountStr] = useState(
     initialAmount !== undefined && initialAmount > 0 ? String(initialAmount) : '',
@@ -62,20 +74,31 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
   const [description, setDescription] = useState(initialValues?.description || '');
   const [categoryId, setCategoryId] = useState(initialValues?.categoryId || '');
   const [subCategoryId, setSubCategoryId] = useState(initialValues?.subCategoryId || '');
-  const [vendorId, setVendorId] = useState(initialValues?.vendorId || '');
   const [expenseDate, setExpenseDate] = useState(
     initialValues?.expenseDate || toIsoDateString(new Date()),
   );
   const [paymentMethod, setPaymentMethod] = useState(
     initialValues?.paymentMethod || 'UPI / GPay / PhonePe',
   );
+
+  // Collapsible Drawer fields (GST, Vendor, Invoice, Notes)
+  const [gstRate, setGstRate] = useState<number | null>(parsedInitialGst.gst?.gstRate ?? null);
+  const [baseAmountStr, setBaseAmountStr] = useState(
+    parsedInitialGst.gst?.baseAmount ? String(parsedInitialGst.gst.baseAmount) : '',
+  );
+  const [gstAmountStr, setGstAmountStr] = useState(
+    parsedInitialGst.gst?.gstAmount ? String(parsedInitialGst.gst.gstAmount) : '',
+  );
+  const [vendorId, setVendorId] = useState(initialValues?.vendorId || '');
   const [billNumber, setBillNumber] = useState(initialValues?.billNumber || '');
-  const [notes, setNotes] = useState(initialValues?.notes || '');
-  const [showAdvanced, setShowAdvanced] = useState(
+  const [notes, setNotes] = useState(parsedInitialGst.cleanNotes);
+
+  const [showDetails, setShowDetails] = useState(
     Boolean(
-      initialValues?.vendorId ||
+      parsedInitialGst.gst ||
+        initialValues?.vendorId ||
         initialValues?.billNumber ||
-        initialValues?.notes,
+        parsedInitialGst.cleanNotes,
     ),
   );
   const [loading, setLoading] = useState(false);
@@ -147,8 +170,70 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
   const finalTotal = useMemo(() => {
     const parsed = parseAmountInput(amountStr);
     if (!Number.isFinite(parsed) || parsed <= 0) return 0;
-    return Math.round((parsed + Number.EPSILON) * 100) / 100;
+    return roundCurrency(parsed);
   }, [amountStr]);
+
+  const parsedBase = useMemo(() => {
+    const v = parseAmountInput(baseAmountStr);
+    return Number.isFinite(v) && v > 0 ? roundCurrency(v) : 0;
+  }, [baseAmountStr]);
+
+  const parsedGst = useMemo(() => {
+    const v = parseAmountInput(gstAmountStr);
+    return Number.isFinite(v) && v > 0 ? roundCurrency(v) : 0;
+  }, [gstAmountStr]);
+
+  const handleSelectGstRate = (rate: number | null) => {
+    try {
+      Haptics.selectionAsync();
+    } catch {}
+
+    if (rate === null) {
+      setGstRate(null);
+      setBaseAmountStr('');
+      setGstAmountStr('');
+      return;
+    }
+
+    setGstRate(rate);
+    const currentBase = parsedBase > 0 ? parsedBase : finalTotal;
+    if (currentBase > 0) {
+      const gstVal = roundCurrency((currentBase * rate) / 100);
+      const totalVal = roundCurrency(currentBase + gstVal);
+      setBaseAmountStr(String(currentBase));
+      setGstAmountStr(String(gstVal));
+      setAmountStr(String(totalVal));
+    }
+  };
+
+  const handleBaseAmountChange = (text: string) => {
+    setBaseAmountStr(text);
+    const baseVal = parseAmountInput(text);
+    if (!Number.isFinite(baseVal) || baseVal <= 0) {
+      if (gstRate !== null) {
+        setGstAmountStr('');
+      }
+      return;
+    }
+    const gstVal =
+      gstRate !== null ? roundCurrency((baseVal * gstRate) / 100) : parsedGst;
+    if (gstRate !== null) {
+      setGstAmountStr(String(gstVal));
+    }
+    setAmountStr(String(roundCurrency(baseVal + gstVal)));
+  };
+
+  const handleGstAmountChange = (text: string) => {
+    setGstAmountStr(text);
+    setGstRate(null);
+    const gstVal = parseAmountInput(text);
+    const cleanGst = Number.isFinite(gstVal) && gstVal > 0 ? roundCurrency(gstVal) : 0;
+    const baseVal = parsedBase > 0 ? parsedBase : finalTotal;
+    if (baseVal > 0) {
+      if (parsedBase <= 0) setBaseAmountStr(String(baseVal));
+      setAmountStr(String(roundCurrency(baseVal + cleanGst)));
+    }
+  };
 
   const addPresetAmount = (val: number) => {
     try {
@@ -157,6 +242,11 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
     const parsed = parseAmountInput(amountStr);
     const cur = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
     setAmountStr(String(cur + val));
+    if (gstRate !== null || parsedGst > 0) {
+      setGstRate(null);
+      setBaseAmountStr('');
+      setGstAmountStr('');
+    }
   };
 
   const handleParseText = async () => {
@@ -224,6 +314,19 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     } catch {}
 
+    const hasGst = parsedGst > 0;
+    const effectiveBase = parsedBase > 0 ? parsedBase : Math.max(0, roundCurrency(finalTotal - parsedGst));
+    const finalNotes = composeNotesWithGst(
+      notes,
+      hasGst
+        ? {
+            baseAmount: effectiveBase,
+            gstAmount: parsedGst,
+            gstRate,
+          }
+        : null,
+    );
+
     Keyboard.dismiss();
     setLoading(true);
     try {
@@ -237,7 +340,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
         paymentMethod,
         paymentStatus: 'Paid',
         billNumber: billNumber.trim() || null,
-        notes: notes.trim() || null,
+        notes: finalNotes,
       });
     } catch (err: any) {
       Alert.alert('Error', err.message || 'Failed to save expense');
@@ -266,98 +369,111 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
         automaticallyAdjustKeyboardInsets
         showsVerticalScrollIndicator={false}
       >
-        {/* Top Header Row with Smart Paste Action */}
-        <View style={styles.topActionRow}>
-          <Text style={[styles.sectionHeading, { color: colors.textSecondary }]}>
-            Quick Expense Log
-          </Text>
-          <TouchableOpacity
-            style={[styles.magicPill, { backgroundColor: colors.primaryLight, borderColor: colors.border }]}
-            onPress={() => {
-              Keyboard.dismiss();
-              setPasteModalOpen(true);
-            }}
-            activeOpacity={0.8}
-          >
-            <Ionicons name="sparkles" size={14} color={colors.accent} />
-            <Text style={[styles.magicPillText, { color: colors.accent }]}>Paste SMS</Text>
-          </TouchableOpacity>
-        </View>
+        {/* 3-Second Essential Hero Amount Card */}
+        <LedgerCard style={styles.heroCard}>
+          <View style={styles.heroTopRow}>
+            <Text style={[styles.heroLabel, { color: colors.textMuted }]}>AMOUNT (INR)</Text>
+            <TouchableOpacity
+              style={[
+                styles.magicPill,
+                { backgroundColor: colors.cardElevated, borderColor: colors.border },
+              ]}
+              onPress={() => {
+                Keyboard.dismiss();
+                setPasteModalOpen(true);
+              }}
+              activeOpacity={0.78}
+            >
+              <Ionicons name="sparkles-outline" size={13} color={colors.primaryInk} />
+              <Text style={[styles.magicPillText, { color: colors.primaryInk }]}>Paste SMS</Text>
+            </TouchableOpacity>
+          </View>
 
-        {/* Hero Borderless Amount Input */}
-        <View style={[styles.heroAmountCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <Text style={[styles.heroLabel, { color: colors.textMuted }]}>ENTER AMOUNT</Text>
           <View style={styles.heroInputRow}>
-            <Text style={[styles.heroCurrencySymbol, { color: colors.textSecondary }]}>₹</Text>
+            <Text style={[styles.heroCurrencySymbol, { color: colors.outflow }]}>₹</Text>
             <TextInput
               style={[
                 styles.heroInput,
                 { color: colors.text },
-                amountStr.length > 8 && { fontSize: 26 },
-                amountStr.length > 6 && amountStr.length <= 8 && { fontSize: 32 },
+                amountStr.length > 8 && { fontSize: 28 },
+                amountStr.length > 6 && amountStr.length <= 8 && { fontSize: 34 },
               ]}
               placeholder="0"
               placeholderTextColor={colors.textMuted}
               keyboardType="decimal-pad"
               value={amountStr}
-              onChangeText={setAmountStr}
+              onChangeText={(val) => {
+                setAmountStr(val);
+                if (gstRate !== null || parsedGst > 0) {
+                  setGstRate(null);
+                  setBaseAmountStr('');
+                  setGstAmountStr('');
+                }
+              }}
               autoFocus={!initialValues}
             />
           </View>
 
-          {/* Quick Preset Chips */}
           <View style={styles.quickChipsRow}>
             {[100, 500, 1000, 2000].map((val) => (
               <TouchableOpacity
                 key={val}
-                style={[styles.quickChip, { backgroundColor: colors.cardElevated, borderColor: colors.border }]}
+                style={[
+                  styles.quickChip,
+                  { backgroundColor: colors.cardElevated, borderColor: colors.borderLight },
+                ]}
                 onPress={() => addPresetAmount(val)}
-                activeOpacity={0.7}
+                activeOpacity={0.72}
               >
-                <Text style={[styles.quickChipText, { color: colors.textSecondary }]}>+{val}</Text>
+                <Text style={[styles.quickChipText, { color: colors.textSecondary }]}>
+                  +{val}
+                </Text>
               </TouchableOpacity>
             ))}
-            <TouchableOpacity
-              style={[
-                styles.quickChip,
-                styles.clearChip,
-                { backgroundColor: colors.dangerLight, borderColor: colors.border },
-              ]}
-              onPress={() => {
-                try {
-                  Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                } catch {}
-                setAmountStr('');
-              }}
-              activeOpacity={0.7}
-            >
-              <Text style={[styles.clearChipText, { color: colors.outflow }]}>Clear</Text>
-            </TouchableOpacity>
+            {amountStr.length > 0 ? (
+              <TouchableOpacity
+                style={[
+                  styles.quickChip,
+                  { backgroundColor: colors.outflowLight, borderColor: colors.borderLight },
+                ]}
+                onPress={() => {
+                  try {
+                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                  } catch {}
+                  setAmountStr('');
+                  setBaseAmountStr('');
+                  setGstAmountStr('');
+                  setGstRate(null);
+                }}
+                activeOpacity={0.72}
+              >
+                <Text style={[styles.clearChipText, { color: colors.outflow }]}>Clear</Text>
+              </TouchableOpacity>
+            ) : null}
           </View>
-        </View>
+        </LedgerCard>
 
-        {/* Where or What / Merchant */}
-        <View style={styles.fieldBlock}>
-          <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Where or what?</Text>
-          <TextInput
-            style={[
-              styles.textInput,
-              {
-                backgroundColor: colors.inputBackground,
-                borderColor: colors.inputBorder,
-                color: colors.text,
-              },
-            ]}
-            placeholder="e.g. Starbucks, Uber, Swiggy, AWS"
-            placeholderTextColor={colors.textMuted}
-            value={description}
-            onChangeText={setDescription}
-            returnKeyType="done"
-          />
-        </View>
+        {/* Essential Details Card */}
+        <LedgerCard style={styles.essentialsCard}>
+          <View style={styles.fieldBlock}>
+            <Text style={[styles.inputLabel, { color: colors.textMuted }]}>MERCHANT / ITEM</Text>
+            <TextInput
+              style={[
+                styles.textInput,
+                {
+                  backgroundColor: colors.inputBackground,
+                  borderColor: colors.inputBorder,
+                  color: colors.text,
+                },
+              ]}
+              placeholder="e.g. Starbucks, Uber, Swiggy, AWS"
+              placeholderTextColor={colors.textMuted}
+              value={description}
+              onChangeText={setDescription}
+              returnKeyType="done"
+            />
+          </View>
 
-        {/* 2-Tier Hierarchical Category Picker */}
-        <View style={styles.fieldBlock}>
           <HierarchicalCategoryPicker
             categories={categories}
             selectedCategoryId={categoryId}
@@ -367,127 +483,139 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
             onCategoryAdded={loadCategories}
             accentColor={colors.primary}
           />
-        </View>
 
-        {/* Date (Calendar Selector) & Payment Mode */}
-        <View style={styles.fieldBlock}>
-          <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Date & Payment Mode</Text>
-          <View style={styles.dateAndPayRow}>
-            <TouchableOpacity
-              style={[
-                styles.compactPill,
-                { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                expenseDate === todayStr && { backgroundColor: colors.primaryLight, borderColor: colors.primary },
-              ]}
-              onPress={() => {
-                Keyboard.dismiss();
-                try {
-                  Haptics.selectionAsync();
-                } catch {}
-                setExpenseDate(todayStr);
-              }}
-            >
-              <Text
+          <View style={styles.fieldBlock}>
+            <Text style={[styles.inputLabel, { color: colors.textMuted }]}>DATE & PAYMENT</Text>
+            <View style={styles.dateAndPayRow}>
+              <TouchableOpacity
                 style={[
-                  styles.compactPillText,
-                  { color: colors.textSecondary },
-                  expenseDate === todayStr && { color: colors.accent, fontWeight: '700' },
-                ]}
-              >
-                Today
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.compactPill,
-                { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                expenseDate === yesterdayStr && { backgroundColor: colors.primaryLight, borderColor: colors.primary },
-              ]}
-              onPress={() => {
-                Keyboard.dismiss();
-                try {
-                  Haptics.selectionAsync();
-                } catch {}
-                setExpenseDate(yesterdayStr);
-              }}
-            >
-              <Text
-                style={[
-                  styles.compactPillText,
-                  { color: colors.textSecondary },
-                  expenseDate === yesterdayStr && { color: colors.accent, fontWeight: '700' },
-                ]}
-              >
-                Yesterday
-              </Text>
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[
-                styles.calendarBtn,
-                { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                expenseDate !== todayStr &&
-                  expenseDate !== yesterdayStr && {
+                  styles.compactPill,
+                  { backgroundColor: colors.cardElevated, borderColor: colors.border },
+                  expenseDate === todayStr && {
                     backgroundColor: colors.primaryLight,
                     borderColor: colors.primary,
                   },
-              ]}
-              onPress={() => {
-                Keyboard.dismiss();
-                setCalendarOpen(true);
-              }}
-              activeOpacity={0.75}
-            >
-              <Ionicons name="calendar-outline" size={14} color={colors.accent} />
-              <Text style={[styles.calendarBtnText, { color: colors.text }]} numberOfLines={1}>
-                {formatReadableDate(expenseDate)}
-              </Text>
-            </TouchableOpacity>
-          </View>
-
-          {/* Payment Mode Pills */}
-          <View style={[styles.dateAndPayRow, { marginTop: 8 }]}>
-            {['UPI / GPay / PhonePe', 'Cash', 'Credit Card'].map((pm) => {
-              const isSelected = paymentMethod === pm;
-              const displayLabel = pm.includes('UPI') ? 'UPI' : pm;
-              return (
-                <TouchableOpacity
-                  key={pm}
+                ]}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  try {
+                    Haptics.selectionAsync();
+                  } catch {}
+                  setExpenseDate(todayStr);
+                }}
+              >
+                <Text
                   style={[
-                    styles.compactPill,
-                    { backgroundColor: colors.card, borderColor: colors.cardBorder },
-                    isSelected && { backgroundColor: colors.primaryLight, borderColor: colors.primary },
+                    styles.compactPillText,
+                    { color: expenseDate === todayStr ? colors.primaryInk : colors.textSecondary },
                   ]}
-                  onPress={() => {
-                    Keyboard.dismiss();
-                    try {
-                      Haptics.selectionAsync();
-                    } catch {}
-                    setPaymentMethod(pm);
-                  }}
                 >
-                  <Text
-                    style={[
-                      styles.compactPillText,
-                      { color: colors.textSecondary },
-                      isSelected && { color: colors.accent, fontWeight: '700' },
-                    ]}
-                  >
-                    {displayLabel}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-        </View>
+                  Today
+                </Text>
+              </TouchableOpacity>
 
-        {/* DEEP DETAIL MODE: Collapsed Drawer */}
+              <TouchableOpacity
+                style={[
+                  styles.compactPill,
+                  { backgroundColor: colors.cardElevated, borderColor: colors.border },
+                  expenseDate === yesterdayStr && {
+                    backgroundColor: colors.primaryLight,
+                    borderColor: colors.primary,
+                  },
+                ]}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  try {
+                    Haptics.selectionAsync();
+                  } catch {}
+                  setExpenseDate(yesterdayStr);
+                }}
+              >
+                <Text
+                  style={[
+                    styles.compactPillText,
+                    {
+                      color:
+                        expenseDate === yesterdayStr ? colors.primaryInk : colors.textSecondary,
+                    },
+                  ]}
+                >
+                  Yesterday
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.calendarBtn,
+                  { backgroundColor: colors.cardElevated, borderColor: colors.border },
+                  expenseDate !== todayStr &&
+                    expenseDate !== yesterdayStr && {
+                      backgroundColor: colors.primaryLight,
+                      borderColor: colors.primary,
+                    },
+                ]}
+                onPress={() => {
+                  Keyboard.dismiss();
+                  setCalendarOpen(true);
+                }}
+                activeOpacity={0.75}
+              >
+                <Ionicons name="calendar-outline" size={14} color={colors.primaryInk} />
+                <Text style={[styles.calendarBtnText, { color: colors.text }]} numberOfLines={1}>
+                  {formatReadableDate(expenseDate)}
+                </Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={styles.dateAndPayRow}>
+              {['UPI / GPay / PhonePe', 'Cash', 'Credit Card'].map((pm) => {
+                const isSelected = paymentMethod === pm;
+                const displayLabel = pm.includes('UPI') ? 'UPI' : pm;
+                return (
+                  <TouchableOpacity
+                    key={pm}
+                    style={[
+                      styles.compactPill,
+                      { flex: 1, alignItems: 'center' },
+                      { backgroundColor: colors.cardElevated, borderColor: colors.border },
+                      isSelected && {
+                        backgroundColor: colors.primaryLight,
+                        borderColor: colors.primary,
+                      },
+                    ]}
+                    onPress={() => {
+                      Keyboard.dismiss();
+                      try {
+                        Haptics.selectionAsync();
+                      } catch {}
+                      setPaymentMethod(pm);
+                    }}
+                  >
+                    <Text
+                      style={[
+                        styles.compactPillText,
+                        { color: isSelected ? colors.primaryInk : colors.textSecondary },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {displayLabel}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+          </View>
+        </LedgerCard>
+
+        {/* Collapsible Drawer: GST (Base + GST = Total), Vendor, Invoice & Notes */}
         <TouchableOpacity
-          style={[styles.accordionToggle, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
+          style={[
+            styles.accordionToggle,
+            { backgroundColor: colors.card, borderColor: colors.cardBorder },
+          ]}
           onPress={() => {
-            const next = !showAdvanced;
-            setShowAdvanced(next);
+            const next = !showDetails;
+            setShowDetails(next);
             if (next) {
               setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 120);
             }
@@ -496,60 +624,195 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
         >
           <View style={styles.accordionLeft}>
             <Ionicons
-              name={showAdvanced ? 'remove-circle-outline' : 'add-circle-outline'}
+              name={showDetails ? 'chevron-up-circle-outline' : 'add-circle-outline'}
               size={18}
-              color={colors.accent}
+              color={colors.brass}
             />
-            <Text style={[styles.accordionText, { color: colors.textSecondary }]}>
-              {showAdvanced ? 'Hide Details' : '+ Add Vendor, Invoice & Notes'}
+            <Text
+              style={[styles.accordionText, { color: colors.text }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {showDetails ? 'Hide GST, Vendor & Invoice' : 'GST, Vendor, Invoice & Notes'}
             </Text>
           </View>
-          <Ionicons
-            name={showAdvanced ? 'chevron-up' : 'chevron-down'}
-            size={16}
-            color={colors.textMuted}
-          />
+          {parsedGst > 0 ? (
+            <View style={[styles.gstTagPill, { backgroundColor: colors.brassLight }]}>
+              <Text style={[styles.gstTagText, { color: colors.brass }]}>
+                GST {formatInr(parsedGst)}
+              </Text>
+            </View>
+          ) : (
+            <Ionicons
+              name={showDetails ? 'chevron-up' : 'chevron-down'}
+              size={16}
+              color={colors.textMuted}
+            />
+          )}
         </TouchableOpacity>
 
-        {showAdvanced && (
-          <View style={[styles.drawerCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+        {showDetails ? (
+          <LedgerCard style={styles.drawerCard}>
+            {/* GST (Base + GST = Total) */}
+            <View style={styles.drawerBlock}>
+              <View style={styles.gstHeaderRow}>
+                <Text style={[styles.inputLabel, { color: colors.textMuted, marginBottom: 0 }]}>
+                  GST INPUT (BASE + GST = TOTAL)
+                </Text>
+                {parsedGst > 0 ? (
+                  <Text style={[styles.gstEquation, { color: colors.brass }]} numberOfLines={1}>
+                    {formatInr(parsedBase > 0 ? parsedBase : finalTotal - parsedGst)} +{' '}
+                    {formatInr(parsedGst)} = {formatInr(finalTotal)}
+                  </Text>
+                ) : null}
+              </View>
+
+              <View style={styles.gstRatesRow}>
+                <TouchableOpacity
+                  style={[
+                    styles.gstRateChip,
+                    { backgroundColor: colors.cardElevated, borderColor: colors.border },
+                    gstRate === null && parsedGst === 0 && {
+                      backgroundColor: colors.primary,
+                      borderColor: colors.primary,
+                    },
+                  ]}
+                  onPress={() => handleSelectGstRate(null)}
+                >
+                  <Text
+                    style={[
+                      styles.gstRateText,
+                      {
+                        color:
+                          gstRate === null && parsedGst === 0
+                            ? colors.onPrimary
+                            : colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    None
+                  </Text>
+                </TouchableOpacity>
+
+                {GST_RATES.map((rate) => {
+                  const isSel = gstRate === rate;
+                  return (
+                    <TouchableOpacity
+                      key={rate}
+                      style={[
+                        styles.gstRateChip,
+                        { backgroundColor: colors.cardElevated, borderColor: colors.border },
+                        isSel && {
+                          backgroundColor: colors.brass,
+                          borderColor: colors.brass,
+                        },
+                      ]}
+                      onPress={() => handleSelectGstRate(rate)}
+                    >
+                      <Text
+                        style={[
+                          styles.gstRateText,
+                          { color: isSel ? colors.onPrimary : colors.textSecondary },
+                        ]}
+                      >
+                        {rate}%
+                      </Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+
+              <View style={styles.gstInputsRow}>
+                <View style={styles.gstInputCol}>
+                  <Text style={[styles.subFieldLabel, { color: colors.textSecondary }]}>
+                    Base Amount (₹)
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.textInput,
+                      styles.tabularInput,
+                      {
+                        backgroundColor: colors.inputBackground,
+                        borderColor: colors.inputBorder,
+                        color: colors.text,
+                      },
+                    ]}
+                    placeholder="0"
+                    placeholderTextColor={colors.textMuted}
+                    keyboardType="decimal-pad"
+                    value={baseAmountStr}
+                    onChangeText={handleBaseAmountChange}
+                  />
+                </View>
+
+                <View style={styles.gstInputCol}>
+                  <Text style={[styles.subFieldLabel, { color: colors.textSecondary }]}>
+                    GST Amount (₹)
+                  </Text>
+                  <TextInput
+                    style={[
+                      styles.textInput,
+                      styles.tabularInput,
+                      {
+                        backgroundColor: colors.inputBackground,
+                        borderColor: colors.inputBorder,
+                        color: colors.text,
+                      },
+                    ]}
+                    placeholder="0"
+                    placeholderTextColor={colors.textMuted}
+                    keyboardType="decimal-pad"
+                    value={gstAmountStr}
+                    onChangeText={handleGstAmountChange}
+                  />
+                </View>
+              </View>
+            </View>
+
+            {/* Vendor Directory */}
             {vendors.length > 0 ? (
               <View style={styles.drawerBlock}>
-                <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Vendor Directory</Text>
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.vendorScroll}>
-                  {vendors.map((v) => {
-                    const isSelected = vendorId === v.id;
-                    return (
-                      <TouchableOpacity
-                        key={v.id}
-                        style={[
-                          styles.vendorChip,
-                          { backgroundColor: colors.cardElevated, borderColor: colors.border },
-                          isSelected && { backgroundColor: colors.primaryLight, borderColor: colors.primary },
-                        ]}
-                        onPress={() => setVendorId(isSelected ? '' : v.id)}
-                      >
-                        <Text
+                <Text style={[styles.inputLabel, { color: colors.textMuted }]}>VENDOR</Text>
+                <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                  <View style={styles.vendorRow}>
+                    {vendors.map((v) => {
+                      const isSelected = vendorId === v.id;
+                      return (
+                        <TouchableOpacity
+                          key={v.id}
                           style={[
-                            styles.vendorChipText,
-                            { color: colors.textSecondary },
-                            isSelected && { color: colors.accent, fontWeight: '700' },
+                            styles.vendorChip,
+                            { backgroundColor: colors.cardElevated, borderColor: colors.border },
+                            isSelected && {
+                              backgroundColor: colors.primaryLight,
+                              borderColor: colors.primary,
+                            },
                           ]}
+                          onPress={() => setVendorId(isSelected ? '' : v.id)}
                         >
-                          {v.name}
-                        </Text>
-                      </TouchableOpacity>
-                    );
-                  })}
+                          <Text
+                            style={[
+                              styles.vendorChipText,
+                              { color: isSelected ? colors.primaryInk : colors.textSecondary },
+                            ]}
+                          >
+                            {v.name}
+                          </Text>
+                        </TouchableOpacity>
+                      );
+                    })}
+                  </View>
                 </ScrollView>
               </View>
             ) : null}
 
+            {/* Invoice / Bill Number */}
             <View style={styles.drawerBlock}>
-              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Invoice / Bill Number</Text>
+              <Text style={[styles.inputLabel, { color: colors.textMuted }]}>INVOICE / BILL #</Text>
               <TextInput
                 style={[
                   styles.textInput,
+                  styles.tabularInput,
                   {
                     backgroundColor: colors.inputBackground,
                     borderColor: colors.inputBorder,
@@ -564,8 +827,9 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
               />
             </View>
 
+            {/* Notes */}
             <View style={styles.drawerBlock}>
-              <Text style={[styles.inputLabel, { color: colors.textSecondary }]}>Notes</Text>
+              <Text style={[styles.inputLabel, { color: colors.textMuted }]}>NOTES</Text>
               <TextInput
                 style={[
                   styles.textInput,
@@ -577,7 +841,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
                     color: colors.text,
                   },
                 ]}
-                placeholder="Optional expense notes..."
+                placeholder="Optional ledger notes..."
                 placeholderTextColor={colors.textMuted}
                 multiline
                 value={notes}
@@ -585,12 +849,17 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
                 onFocus={() => setTimeout(() => scrollRef.current?.scrollToEnd({ animated: true }), 180)}
               />
             </View>
-          </View>
-        )}
+          </LedgerCard>
+        ) : null}
       </ScrollView>
 
-      {/* Flex Footer CTA Bar (stays cleanly docked above keyboard) */}
-      <View style={[styles.stickyBottomBar, { backgroundColor: colors.card, borderTopColor: colors.border }]}>
+      {/* Docked Submit Bar */}
+      <View
+        style={[
+          styles.stickyBottomBar,
+          { backgroundColor: colors.card, borderTopColor: colors.cardBorder },
+        ]}
+      >
         <TouchableOpacity
           style={[
             styles.stickyButton,
@@ -602,19 +871,23 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
           activeOpacity={0.85}
         >
           {loading ? (
-            <ActivityIndicator color="#ffffff" size="small" />
+            <ActivityIndicator color={colors.onPrimary} size="small" />
           ) : (
             <>
-              <Ionicons name="checkmark-circle" size={20} color="#ffffff" />
-              <Text style={styles.stickyButtonText}>
-                {submitLabel} · ₹{finalTotal.toLocaleString('en-IN')}
+              <Ionicons name="checkmark-circle-outline" size={18} color={colors.onPrimary} />
+              <Text
+                style={[styles.stickyButtonText, { color: colors.onPrimary }]}
+                numberOfLines={1}
+                adjustsFontSizeToFit
+                minimumFontScale={0.8}
+              >
+                {submitLabel} · {formatInr(finalTotal)}
               </Text>
             </>
           )}
         </TouchableOpacity>
       </View>
 
-      {/* Classical Calendar Date Picker */}
       <CalendarDatePickerModal
         visible={calendarOpen}
         value={expenseDate}
@@ -623,7 +896,7 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
         onClose={() => setCalendarOpen(false)}
       />
 
-      {/* SMART SMS PASTE MODAL */}
+      {/* Smart SMS Paste Modal */}
       <Modal
         visible={pasteModalOpen}
         animationType="slide"
@@ -634,11 +907,18 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
           style={styles.modalOverlay}
           behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         >
-          <View style={[styles.modalSheet, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
+          <View
+            style={[
+              styles.modalSheet,
+              { backgroundColor: colors.card, borderColor: colors.cardBorder },
+            ]}
+          >
             <View style={styles.modalHeader}>
               <View style={styles.modalTitleRow}>
-                <Ionicons name="sparkles" size={18} color={colors.accent} />
-                <Text style={[styles.modalTitle, { color: colors.text }]}>Paste Bank SMS or UPI Alert</Text>
+                <Ionicons name="sparkles-outline" size={18} color={colors.primaryInk} />
+                <Text style={[styles.modalTitle, { color: colors.text }]}>
+                  Paste Bank SMS or UPI Alert
+                </Text>
               </View>
               <TouchableOpacity
                 onPress={() => setPasteModalOpen(false)}
@@ -669,14 +949,16 @@ export const ExpenseForm: React.FC<ExpenseFormProps> = ({
               style={[styles.modalParseBtn, { backgroundColor: colors.primary }]}
               onPress={handleParseText}
               disabled={parsing}
-              activeOpacity={0.8}
+              activeOpacity={0.82}
             >
               {parsing ? (
-                <ActivityIndicator color="#ffffff" size="small" />
+                <ActivityIndicator color={colors.onPrimary} size="small" />
               ) : (
                 <>
-                  <Ionicons name="flash" size={16} color="#ffffff" />
-                  <Text style={styles.modalParseBtnText}>Auto-Extract Details</Text>
+                  <Ionicons name="flash-outline" size={16} color={colors.onPrimary} />
+                  <Text style={[styles.modalParseBtnText, { color: colors.onPrimary }]}>
+                    Extract Details
+                  </Text>
                 </>
               )}
             </TouchableOpacity>
@@ -696,61 +978,52 @@ const styles = StyleSheet.create({
   },
   scrollContent: {
     padding: theme.spacing.lg,
-    paddingBottom: 28,
+    paddingBottom: 24,
+    gap: theme.spacing.md,
   },
-  topActionRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+  heroCard: {
     alignItems: 'center',
-    marginBottom: 12,
+    gap: 10,
   },
-  sectionHeading: {
-    fontSize: 12,
+  heroTopRow: {
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  heroLabel: {
+    fontSize: 10,
     fontWeight: '700',
+    letterSpacing: 0.9,
     textTransform: 'uppercase',
-    letterSpacing: 0.5,
   },
   magicPill: {
     flexDirection: 'row',
     alignItems: 'center',
-    gap: 6,
+    gap: 5,
     borderWidth: 1,
-    borderRadius: theme.radius.pill,
-    paddingVertical: 5,
-    paddingHorizontal: 12,
+    borderRadius: 9999,
+    paddingVertical: 4,
+    paddingHorizontal: 10,
   },
   magicPillText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  heroAmountCard: {
-    borderRadius: theme.radius.lg,
-    padding: theme.spacing.lg,
-    borderWidth: 1,
-    alignItems: 'center',
-    marginBottom: 16,
-  },
-  heroLabel: {
     fontSize: 11,
     fontWeight: '700',
-    textTransform: 'uppercase',
-    letterSpacing: 0.8,
-    marginBottom: 4,
   },
   heroInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginVertical: 4,
-    maxWidth: '90%',
+    maxWidth: '92%',
   },
   heroCurrencySymbol: {
-    fontSize: 34,
+    fontSize: 32,
     fontWeight: '800',
-    marginRight: 6,
+    marginRight: 4,
   },
   heroInput: {
-    fontSize: 42,
+    fontSize: 40,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
     textAlign: 'center',
@@ -758,43 +1031,51 @@ const styles = StyleSheet.create({
   },
   quickChipsRow: {
     flexDirection: 'row',
-    gap: 8,
-    marginTop: 12,
+    gap: 6,
     flexWrap: 'wrap',
     justifyContent: 'center',
   },
   quickChip: {
     borderWidth: 1,
-    paddingHorizontal: 14,
-    paddingVertical: 6,
-    borderRadius: theme.radius.pill,
+    paddingHorizontal: 12,
+    paddingVertical: 5,
+    borderRadius: 9999,
   },
   quickChipText: {
     fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
-  clearChip: {},
   clearChipText: {
     fontSize: 12,
     fontWeight: '700',
   },
+  essentialsCard: {
+    gap: 14,
+  },
   fieldBlock: {
-    marginBottom: 14,
+    gap: 8,
   },
   inputLabel: {
+    fontSize: 10,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    textTransform: 'uppercase',
+  },
+  subFieldLabel: {
     fontSize: 11,
     fontWeight: '600',
-    textTransform: 'uppercase',
-    letterSpacing: 0.4,
-    marginBottom: 6,
+    marginBottom: 4,
   },
   textInput: {
     borderWidth: 1,
-    borderRadius: theme.radius.md,
-    paddingHorizontal: 14,
-    paddingVertical: 12,
+    borderRadius: 10,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
     fontSize: 14,
+  },
+  tabularInput: {
+    fontVariant: ['tabular-nums'],
   },
   dateAndPayRow: {
     flexDirection: 'row',
@@ -802,43 +1083,46 @@ const styles = StyleSheet.create({
     gap: 8,
   },
   compactPill: {
-    paddingVertical: 9,
-    paddingHorizontal: 14,
-    borderRadius: theme.radius.md,
+    paddingVertical: 8,
+    paddingHorizontal: 12,
+    borderRadius: 8,
     borderWidth: 1,
   },
   compactPillText: {
     fontSize: 12,
-    fontWeight: '600',
+    fontWeight: '700',
   },
   calendarBtn: {
     flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     gap: 6,
     borderWidth: 1,
-    borderRadius: theme.radius.md,
+    borderRadius: 8,
     paddingHorizontal: 10,
-    paddingVertical: 9,
+    paddingVertical: 8,
   },
   calendarBtnText: {
     fontSize: 12,
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
+    flexShrink: 1,
   },
   accordionToggle: {
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
     borderWidth: 1,
-    borderRadius: theme.radius.md,
+    borderRadius: 12,
     paddingVertical: 12,
-    paddingHorizontal: 16,
-    marginTop: 6,
-    marginBottom: 10,
+    paddingHorizontal: 14,
+    gap: 8,
   },
   accordionLeft: {
+    flex: 1,
+    minWidth: 0,
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
@@ -846,29 +1130,75 @@ const styles = StyleSheet.create({
   accordionText: {
     fontSize: 13,
     fontWeight: '700',
+    flexShrink: 1,
+  },
+  gstTagPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    flexShrink: 0,
+  },
+  gstTagText: {
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   drawerCard: {
-    borderRadius: theme.radius.lg,
-    padding: theme.spacing.lg,
-    borderWidth: 1,
-    marginBottom: 10,
+    gap: 14,
   },
   drawerBlock: {
-    marginBottom: 12,
+    gap: 6,
   },
-  vendorScroll: {
+  gstHeaderRow: {
     flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    flexWrap: 'wrap',
+  },
+  gstEquation: {
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  gstRatesRow: {
+    flexDirection: 'row',
+    gap: 6,
+  },
+  gstRateChip: {
+    flex: 1,
+    paddingVertical: 7,
+    borderRadius: 8,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  gstRateText: {
+    fontSize: 11,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  gstInputsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 4,
+  },
+  gstInputCol: {
+    flex: 1,
+  },
+  vendorRow: {
+    flexDirection: 'row',
+    gap: 8,
   },
   vendorChip: {
     paddingVertical: 7,
-    paddingHorizontal: 14,
-    borderRadius: theme.radius.pill,
+    paddingHorizontal: 12,
+    borderRadius: 9999,
     borderWidth: 1,
-    marginRight: 8,
   },
   vendorChipText: {
     fontSize: 12,
-    fontWeight: '500',
+    fontWeight: '600',
   },
   stickyBottomBar: {
     borderTopWidth: 1,
@@ -879,28 +1209,27 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 14,
-    borderRadius: theme.radius.md,
+    paddingVertical: 13,
+    borderRadius: 10,
     gap: 8,
   },
   stickyButtonDisabled: {
     opacity: 0.6,
   },
   stickyButtonText: {
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '800',
-    color: '#ffffff',
     fontVariant: ['tabular-nums'],
   },
   modalOverlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.7)',
+    backgroundColor: 'rgba(18, 20, 23, 0.65)',
     justifyContent: 'flex-end',
   },
   modalSheet: {
-    borderTopLeftRadius: theme.radius.xl,
-    borderTopRightRadius: theme.radius.xl,
-    padding: theme.spacing.xl,
+    borderTopLeftRadius: 18,
+    borderTopRightRadius: 18,
+    padding: 20,
     borderTopWidth: 1,
   },
   modalHeader: {
@@ -913,6 +1242,8 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 8,
+    flex: 1,
+    minWidth: 0,
   },
   modalTitle: {
     fontSize: 15,
@@ -923,24 +1254,23 @@ const styles = StyleSheet.create({
   },
   modalInput: {
     borderWidth: 1,
-    borderRadius: theme.radius.md,
+    borderRadius: 10,
     padding: 12,
     fontSize: 13,
     height: 100,
     textAlignVertical: 'top',
-    marginBottom: 16,
+    marginBottom: 14,
   },
   modalParseBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    paddingVertical: 14,
-    borderRadius: theme.radius.md,
+    paddingVertical: 13,
+    borderRadius: 10,
     gap: 8,
   },
   modalParseBtnText: {
     fontSize: 14,
     fontWeight: '700',
-    color: '#ffffff',
   },
 });

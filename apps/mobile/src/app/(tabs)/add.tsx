@@ -12,12 +12,11 @@ import {
   Keyboard,
   Platform,
 } from 'react-native';
-
-const KeyboardAvoidingView = RNKeyboardAvoidingView as any;
 import { useFocusEffect, useRouter } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { Category, AssetType } from '@expense-tracker/shared';
+import { LedgerCard, theme, useTheme } from '../../theme';
 import { ExpenseForm } from '../../features/expenses/ExpenseForm';
 import { expenseService } from '../../features/expenses/expenseService';
 import { savingsService } from '../../services/savingsService';
@@ -33,12 +32,14 @@ import {
   formatReadableDate,
   toIsoDateString,
 } from '../../components/CalendarDatePickerModal';
-import { useTheme } from '../../context/ThemeContext';
 import { useAuth } from '../../context/AuthContext';
+import { formatInr } from '../../utils/ledger';
+
+const KeyboardAvoidingView = RNKeyboardAvoidingView as any;
 
 const TEMPTATION_PRESETS = [
   { label: 'Cooked at Home', icon: 'restaurant-outline' },
-  { label: 'Skipped Impulse', icon: 'cart-outline' },
+  { label: 'Skipped Impulse', icon: 'bag-outline' },
   { label: 'Public Transit', icon: 'bus-outline' },
   { label: 'Cancelled Sub', icon: 'close-circle-outline' },
   { label: 'Got Deal/Offer', icon: 'pricetag-outline' },
@@ -81,6 +82,7 @@ export default function AddScreen() {
   const [investedDate, setInvestedDate] = useState(toIsoDateString(new Date()));
   const [maturityDate, setMaturityDate] = useState('');
   const [investmentNotes, setInvestmentNotes] = useState('');
+  const [showInvestDrawer, setShowInvestDrawer] = useState(false);
   const [investmentLoading, setInvestmentLoading] = useState(false);
 
   // Celebration Toast State
@@ -136,7 +138,7 @@ export default function AddScreen() {
   const promptSignIn = () => {
     Alert.alert(
       'Sign In Required',
-      'Sign in from the Settings tab to save personal expenses, wins, or investments.',
+      'Sign in from Settings before logging expenses, savings, or investments.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Go to Settings', onPress: () => router.push('/(tabs)/settings') },
@@ -160,7 +162,7 @@ export default function AddScreen() {
     try {
       Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
     } catch {}
-    Alert.alert('Success', 'Expense logged successfully!');
+    Alert.alert('Success', 'Expense logged to your ledger.');
     router.replace('/(tabs)/expenses');
   };
 
@@ -207,7 +209,7 @@ export default function AddScreen() {
       setSavedNotes('');
       setSavedDate(toIsoDateString(new Date()));
     } catch (e: any) {
-      Alert.alert('Error', e.message || 'Failed to record mindful win.');
+      Alert.alert('Error', e.message || 'Failed to record mindful saving.');
     } finally {
       setSavingLoading(false);
     }
@@ -276,14 +278,13 @@ export default function AddScreen() {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } catch {}
 
-      Alert.alert('Asset Recorded', 'Your investment has been added to your portfolio!', [
+      Alert.alert('Asset Recorded', 'Your investment has been added to your portfolio.', [
         {
           text: 'View Portfolio',
           onPress: () => router.replace('/(tabs)/portfolio'),
         },
       ]);
 
-      // Reset
       setPlanName('');
       setInvestedAmount('');
       setCurrentValuation('');
@@ -298,18 +299,23 @@ export default function AddScreen() {
     }
   };
 
+  const parsedSavedAmt = parseAmountInput(savedAmount);
+  const validSavedAmt = Number.isFinite(parsedSavedAmt) && parsedSavedAmt > 0 ? parsedSavedAmt : 0;
+  const parsedInvAmt = parseAmountInput(investedAmount);
+  const validInvAmt = Number.isFinite(parsedInvAmt) && parsedInvAmt > 0 ? parsedInvAmt : 0;
+
   return (
     <KeyboardAvoidingView
       style={[styles.screen, { backgroundColor: colors.background }]}
       behavior={Platform.OS === 'ios' ? 'padding' : undefined}
       keyboardVerticalOffset={Platform.OS === 'ios' ? 90 : 0}
     >
-      {/* Classical 3-Way Mode Switcher */}
-      <View style={{ paddingHorizontal: 14, paddingTop: 6 }}>
+      <View style={styles.bannerWrap}>
         <ServerSyncBanner />
       </View>
+
       {!authLoading && !isAuthenticated ? (
-        <View style={{ paddingHorizontal: 14, paddingTop: 10 }}>
+        <View style={styles.authGateWrap}>
           <SignInPromptCard
             title="Sign in to save entries"
             subtitle="Sign in from Settings before logging expenses, mindful savings, or investments."
@@ -317,527 +323,642 @@ export default function AddScreen() {
         </View>
       ) : (
         <>
-          <View style={[styles.segmentContainer, { backgroundColor: colors.background }]}>
-        <View style={[styles.segmentTrack, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-          <TouchableOpacity
-            style={[
-              styles.segmentBtn,
-              mode === 'expense' && { backgroundColor: colors.outflow },
-            ]}
-            onPress={() => handleModeSwitch('expense')}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name="card"
-              size={14}
-              color={mode === 'expense' ? '#ffffff' : colors.textSecondary}
-            />
-            <Text
+          {/* 3-Way Segmented Switch: Expense | Saved ✨ | Investment */}
+          <View style={styles.segmentContainer}>
+            <View
               style={[
-                styles.segmentText,
-                { color: mode === 'expense' ? '#ffffff' : colors.textSecondary },
+                styles.segmentTrack,
+                { backgroundColor: colors.card, borderColor: colors.cardBorder },
               ]}
-              numberOfLines={1}
             >
-              Expense
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.segmentBtn,
-              mode === 'saved' && { backgroundColor: colors.savingsPrimary },
-            ]}
-            onPress={() => handleModeSwitch('saved')}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name="sparkles"
-              size={14}
-              color={mode === 'saved' ? '#ffffff' : colors.savingsGold}
-            />
-            <Text
-              style={[
-                styles.segmentText,
-                { color: mode === 'saved' ? '#ffffff' : colors.textSecondary },
-              ]}
-              numberOfLines={1}
-            >
-              Saved ✨
-            </Text>
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[
-              styles.segmentBtn,
-              mode === 'investment' && { backgroundColor: colors.primary },
-            ]}
-            onPress={() => handleModeSwitch('investment')}
-            activeOpacity={0.8}
-          >
-            <Ionicons
-              name="trending-up"
-              size={14}
-              color={mode === 'investment' ? '#ffffff' : colors.primary}
-            />
-            <Text
-              style={[
-                styles.segmentText,
-                { color: mode === 'investment' ? '#ffffff' : colors.textSecondary },
-              ]}
-              numberOfLines={1}
-            >
-              Invest
-            </Text>
-          </TouchableOpacity>
-        </View>
-      </View>
-
-      {/* Mode Views */}
-      {mode === 'expense' ? (
-        <ExpenseForm onSubmit={handleCreateExpense} submitLabel="Save Expense" />
-      ) : mode === 'saved' ? (
-        <View style={styles.savedWrapper}>
-          <ScrollView
-            ref={savedScrollRef}
-            style={styles.savedScroll}
-            contentContainerStyle={styles.savedContent}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
-            automaticallyAdjustKeyboardInsets
-            showsVerticalScrollIndicator={false}
-          >
-            <View style={[styles.savedAmountCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <Text style={[styles.savedAmountLabel, { color: colors.textMuted }]}>MONEY RESISTED</Text>
-              <View style={styles.savedAmountInputRow}>
-                <Text style={[styles.savedCurrencySymbol, { color: colors.savingsPrimary }]}>₹</Text>
-                <TextInput
-                  style={[
-                    styles.savedAmountInput,
-                    { color: colors.text },
-                    savedAmount.length > 8 && { fontSize: 26 },
-                    savedAmount.length > 6 && savedAmount.length <= 8 && { fontSize: 32 },
-                  ]}
-                  placeholder="0"
-                  placeholderTextColor={colors.textMuted}
-                  keyboardType="numeric"
-                  value={savedAmount}
-                  onChangeText={setSavedAmount}
-                />
-              </View>
-
-              {/* Quick Preset Buttons */}
-              <View style={styles.presetRow}>
-                {[100, 250, 500, 1000, 2000].map((val) => (
-                  <TouchableOpacity
-                    key={val}
-                    style={[styles.presetChip, { backgroundColor: colors.cardElevated, borderColor: colors.borderLight }]}
-                    onPress={() => {
-                      try {
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      } catch {}
-                      const parsed = parseAmountInput(savedAmount);
-                      const cur = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-                      setSavedAmount(String(cur + val));
-                    }}
-                  >
-                    <Text style={[styles.presetChipText, { color: colors.textSecondary }]}>+₹{val}</Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-
-            {/* Mindful Details Card */}
-            <View style={[styles.savedCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>AVOIDED TEMPTATION</Text>
-              <View style={styles.temptationGrid}>
-                {TEMPTATION_PRESETS.map((p) => {
-                  const isSel = temptationSource === p.label;
-                  return (
-                    <TouchableOpacity
-                      key={p.label}
-                      style={[
-                        styles.temptationChip,
-                        {
-                          backgroundColor: isSel ? colors.savingsPrimary : colors.cardElevated,
-                          borderColor: isSel ? colors.savingsPrimary : colors.border,
-                        },
-                      ]}
-                      onPress={() => {
-                        try {
-                          Haptics.selectionAsync();
-                        } catch {}
-                        setTemptationSource(p.label);
-                      }}
-                    >
-                      <Ionicons
-                        name={p.icon as any}
-                        size={15}
-                        color={isSel ? '#ffffff' : colors.textSecondary}
-                      />
-                      <Text
-                        style={[
-                          styles.temptationChipText,
-                          { color: isSel ? '#ffffff' : colors.textSecondary },
-                        ]}
-                      >
-                        {p.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary, marginTop: 14 }]}>
-                CATEGORY SAVED IN
-              </Text>
-              <HierarchicalCategoryPicker
-                categories={categories}
-                selectedCategoryId={savedCategoryId}
-                selectedSubCategoryId={savedSubCategoryId}
-                onSelect={(catId, subId) => {
-                  setSavedCategoryId(catId);
-                  setSavedSubCategoryId(subId);
-                }}
-              />
-
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary, marginTop: 14 }]}>
-                ITEM / REFLECTION
-              </Text>
-              <TextInput
-                style={[
-                  styles.savedInput,
-                  { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
-                ]}
-                placeholder="e.g. Skipped takeout, brewed coffee at desk"
-                placeholderTextColor={colors.textMuted}
-                value={savedTitle}
-                onChangeText={setSavedTitle}
-                onFocus={() => setTimeout(() => savedScrollRef.current?.scrollToEnd({ animated: true }), 180)}
-              />
-
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary, marginTop: 14 }]}>
-                DATE SAVED
-              </Text>
               <TouchableOpacity
                 style={[
-                  styles.datePickerTrigger,
-                  { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
+                  styles.segmentBtn,
+                  mode === 'expense' && { backgroundColor: colors.outflow },
                 ]}
-                onPress={() => {
-                  Keyboard.dismiss();
-                  setCalendarTarget('saved');
-                }}
-                activeOpacity={0.75}
+                onPress={() => handleModeSwitch('expense')}
+                activeOpacity={0.8}
               >
-                <Ionicons name="calendar-outline" size={16} color={colors.accent} />
-                <Text style={[styles.datePickerTriggerText, { color: colors.text }]}>
-                  {formatReadableDate(savedDate)}
+                <Text
+                  style={[
+                    styles.segmentText,
+                    { color: mode === 'expense' ? colors.onPrimary : colors.textSecondary },
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                >
+                  Expense
                 </Text>
-                <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.segmentBtn,
+                  mode === 'saved' && { backgroundColor: colors.savingsPrimary },
+                ]}
+                onPress={() => handleModeSwitch('saved')}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.segmentText,
+                    { color: mode === 'saved' ? colors.onPrimary : colors.textSecondary },
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                >
+                  Saved ✨
+                </Text>
+              </TouchableOpacity>
+
+              <TouchableOpacity
+                style={[
+                  styles.segmentBtn,
+                  mode === 'investment' && { backgroundColor: colors.brass },
+                ]}
+                onPress={() => handleModeSwitch('investment')}
+                activeOpacity={0.8}
+              >
+                <Text
+                  style={[
+                    styles.segmentText,
+                    { color: mode === 'investment' ? colors.onPrimary : colors.textSecondary },
+                  ]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                  minimumFontScale={0.8}
+                >
+                  Investment
+                </Text>
               </TouchableOpacity>
             </View>
-          </ScrollView>
-
-          <View style={[styles.stickySavingsBar, { backgroundColor: colors.background, borderTopColor: colors.cardBorder }]}>
-            <TouchableOpacity
-              style={[styles.claimWinBtn, { backgroundColor: colors.savingsPrimary }]}
-              onPress={handleSaveMindfulWin}
-              disabled={savingLoading}
-              activeOpacity={0.85}
-            >
-              {savingLoading ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <>
-                  <Ionicons name="sparkles" size={18} color="#fff" />
-                  <Text style={styles.claimWinBtnText}>
-                    Claim ₹{Math.round(Number.isFinite(parseAmountInput(savedAmount)) && parseAmountInput(savedAmount) > 0 ? parseAmountInput(savedAmount) : 0).toLocaleString('en-IN')} Saved Win
-                  </Text>
-                </>
-              )}
-            </TouchableOpacity>
           </View>
-        </View>
-      ) : (
-        /* Investment Entry Form */
-        <View style={styles.savedWrapper}>
-          <ScrollView
-            ref={investScrollRef}
-            style={styles.savedScroll}
-            contentContainerStyle={styles.savedContent}
-            keyboardShouldPersistTaps="handled"
-            keyboardDismissMode="on-drag"
-            automaticallyAdjustKeyboardInsets
-            showsVerticalScrollIndicator={false}
-          >
-            {/* Principal Investment Hero Card */}
-            <View style={[styles.savedAmountCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <Text style={[styles.savedAmountLabel, { color: colors.textMuted }]}>CAPITAL INVESTED</Text>
-              <View style={styles.savedAmountInputRow}>
-                <Text style={[styles.savedCurrencySymbol, { color: colors.primary }]}>₹</Text>
-                <TextInput
-                  style={[
-                    styles.savedAmountInput,
-                    { color: colors.text },
-                    investedAmount.length > 8 && { fontSize: 26 },
-                    investedAmount.length > 6 && investedAmount.length <= 8 && { fontSize: 32 },
-                  ]}
-                  placeholder="0"
-                  placeholderTextColor={colors.textMuted}
-                  keyboardType="numeric"
-                  value={investedAmount}
-                  onChangeText={setInvestedAmount}
-                />
-              </View>
 
-              {/* Quick Presets */}
-              <View style={styles.presetRow}>
-                {[5000, 10000, 25000, 50000, 100000].map((val) => (
-                  <TouchableOpacity
-                    key={val}
-                    style={[styles.presetChip, { backgroundColor: colors.cardElevated, borderColor: colors.borderLight }]}
-                    onPress={() => {
-                      try {
-                        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-                      } catch {}
-                      const parsed = parseAmountInput(investedAmount);
-                      const cur = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-                      setInvestedAmount(String(cur + val));
-                    }}
-                  >
-                    <Text style={[styles.presetChipText, { color: colors.textSecondary }]}>
-                      +₹{val >= 100000 ? `${val / 100000}L` : `${val / 1000}k`}
-                    </Text>
-                  </TouchableOpacity>
-                ))}
-              </View>
-            </View>
-
-            {/* Asset Specifics Card */}
-            <View style={[styles.savedCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>ASSET CLASS</Text>
-              <View style={styles.temptationGrid}>
-                {(['GOLD', 'STOCK', 'BOND', 'FD'] as const).map((type) => {
-                  const isSel = assetType === type;
-                  const labels: Record<string, { label: string; icon: any }> = {
-                    GOLD: { label: 'Physical/Digi Gold', icon: 'cube' },
-                    STOCK: { label: 'Stocks / Equity MF', icon: 'trending-up' },
-                    BOND: { label: 'Bonds / SGB', icon: 'shield-checkmark' },
-                    FD: { label: 'Fixed Deposit', icon: 'lock-closed' },
-                  };
-                  return (
-                    <TouchableOpacity
-                      key={type}
+          {mode === 'expense' ? (
+            <ExpenseForm onSubmit={handleCreateExpense} submitLabel="Save Expense" />
+          ) : mode === 'saved' ? (
+            <View style={styles.wrapper}>
+              <ScrollView
+                ref={savedScrollRef}
+                style={styles.scroll}
+                contentContainerStyle={styles.scrollContent}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                automaticallyAdjustKeyboardInsets
+                showsVerticalScrollIndicator={false}
+              >
+                <LedgerCard style={styles.amountCard}>
+                  <Text style={[styles.amountLabel, { color: colors.textMuted }]}>
+                    MONEY RESISTED (INR)
+                  </Text>
+                  <View style={styles.amountInputRow}>
+                    <Text style={[styles.currencySymbol, { color: colors.savingsPrimary }]}>₹</Text>
+                    <TextInput
                       style={[
-                        styles.temptationChip,
+                        styles.amountInput,
+                        { color: colors.text },
+                        savedAmount.length > 8 && { fontSize: 28 },
+                        savedAmount.length > 6 && savedAmount.length <= 8 && { fontSize: 34 },
+                      ]}
+                      placeholder="0"
+                      placeholderTextColor={colors.textMuted}
+                      keyboardType="numeric"
+                      value={savedAmount}
+                      onChangeText={setSavedAmount}
+                    />
+                  </View>
+
+                  <View style={styles.presetRow}>
+                    {[100, 250, 500, 1000, 2000].map((val) => (
+                      <TouchableOpacity
+                        key={val}
+                        style={[
+                          styles.presetChip,
+                          { backgroundColor: colors.cardElevated, borderColor: colors.borderLight },
+                        ]}
+                        onPress={() => {
+                          try {
+                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                          } catch {}
+                          setSavedAmount(String(validSavedAmt + val));
+                        }}
+                      >
+                        <Text style={[styles.presetChipText, { color: colors.textSecondary }]}>
+                          +{val}
+                        </Text>
+                      </TouchableOpacity>
+                    ))}
+                  </View>
+                </LedgerCard>
+
+                <LedgerCard style={styles.detailsCard}>
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                      AVOIDED TEMPTATION
+                    </Text>
+                    <View style={styles.chipGrid}>
+                      {TEMPTATION_PRESETS.map((p) => {
+                        const isSel = temptationSource === p.label;
+                        return (
+                          <TouchableOpacity
+                            key={p.label}
+                            style={[
+                              styles.optionChip,
+                              {
+                                backgroundColor: isSel
+                                  ? colors.savingsPrimary
+                                  : colors.cardElevated,
+                                borderColor: isSel ? colors.savingsPrimary : colors.border,
+                              },
+                            ]}
+                            onPress={() => {
+                              try {
+                                Haptics.selectionAsync();
+                              } catch {}
+                              setTemptationSource(p.label);
+                            }}
+                          >
+                            <Ionicons
+                              name={p.icon as any}
+                              size={14}
+                              color={isSel ? colors.onPrimary : colors.textSecondary}
+                            />
+                            <Text
+                              style={[
+                                styles.optionChipText,
+                                { color: isSel ? colors.onPrimary : colors.textSecondary },
+                              ]}
+                            >
+                              {p.label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
+
+                  <HierarchicalCategoryPicker
+                    categories={categories}
+                    selectedCategoryId={savedCategoryId}
+                    selectedSubCategoryId={savedSubCategoryId}
+                    onSelect={(catId, subId) => {
+                      setSavedCategoryId(catId);
+                      setSavedSubCategoryId(subId);
+                    }}
+                    accentColor={colors.savingsPrimary}
+                  />
+
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                      ITEM / REFLECTION
+                    </Text>
+                    <TextInput
+                      style={[
+                        styles.input,
                         {
-                          backgroundColor: isSel ? colors.primary : colors.cardElevated,
-                          borderColor: isSel ? colors.primary : colors.border,
+                          color: colors.text,
+                          backgroundColor: colors.inputBackground,
+                          borderColor: colors.inputBorder,
+                        },
+                      ]}
+                      placeholder="e.g. Skipped takeout, brewed coffee at desk"
+                      placeholderTextColor={colors.textMuted}
+                      value={savedTitle}
+                      onChangeText={setSavedTitle}
+                      onFocus={() =>
+                        setTimeout(() => savedScrollRef.current?.scrollToEnd({ animated: true }), 180)
+                      }
+                    />
+                  </View>
+
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>DATE SAVED</Text>
+                    <TouchableOpacity
+                      style={[
+                        styles.datePickerTrigger,
+                        {
+                          backgroundColor: colors.inputBackground,
+                          borderColor: colors.inputBorder,
                         },
                       ]}
                       onPress={() => {
-                        try {
-                          Haptics.selectionAsync();
-                        } catch {}
-                        setAssetType(type);
+                        Keyboard.dismiss();
+                        setCalendarTarget('saved');
                       }}
+                      activeOpacity={0.75}
                     >
-                      <Ionicons
-                        name={labels[type].icon}
-                        size={15}
-                        color={isSel ? '#ffffff' : colors.textSecondary}
-                      />
-                      <Text
-                        style={[
-                          styles.temptationChipText,
-                          { color: isSel ? '#ffffff' : colors.textSecondary },
-                        ]}
-                      >
-                        {labels[type].label}
+                      <Ionicons name="calendar-outline" size={16} color={colors.savingsPrimary} />
+                      <Text style={[styles.datePickerTriggerText, { color: colors.text }]}>
+                        {formatReadableDate(savedDate)}
                       </Text>
+                      <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
                     </TouchableOpacity>
-                  );
-                })}
-              </View>
+                  </View>
+                </LedgerCard>
+              </ScrollView>
 
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary, marginTop: 14 }]}>
-                PLATFORM / BROKER
-              </Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 8 }}>
-                <View style={{ flexDirection: 'row', gap: 6 }}>
-                  {PLATFORM_PRESETS.map((plat) => {
-                    const isSel = platformName === plat;
-                    return (
+              <View
+                style={[
+                  styles.stickyBar,
+                  { backgroundColor: colors.card, borderTopColor: colors.cardBorder },
+                ]}
+              >
+                <TouchableOpacity
+                  style={[styles.submitBtn, { backgroundColor: colors.savingsPrimary }]}
+                  onPress={handleSaveMindfulWin}
+                  disabled={savingLoading}
+                  activeOpacity={0.85}
+                >
+                  {savingLoading ? (
+                    <ActivityIndicator size="small" color={colors.onPrimary} />
+                  ) : (
+                    <>
+                      <Ionicons name="sparkles-outline" size={18} color={colors.onPrimary} />
+                      <Text style={[styles.submitBtnText, { color: colors.onPrimary }]}>
+                        Claim {formatInr(validSavedAmt)} Saved
+                      </Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              </View>
+            </View>
+          ) : (
+            <View style={styles.wrapper}>
+              <ScrollView
+                ref={investScrollRef}
+                style={styles.scroll}
+                contentContainerStyle={styles.scrollContent}
+                keyboardShouldPersistTaps="handled"
+                keyboardDismissMode="on-drag"
+                automaticallyAdjustKeyboardInsets
+                showsVerticalScrollIndicator={false}
+              >
+                <LedgerCard style={styles.amountCard}>
+                  <Text style={[styles.amountLabel, { color: colors.textMuted }]}>
+                    CAPITAL INVESTED (INR)
+                  </Text>
+                  <View style={styles.amountInputRow}>
+                    <Text style={[styles.currencySymbol, { color: colors.brass }]}>₹</Text>
+                    <TextInput
+                      style={[
+                        styles.amountInput,
+                        { color: colors.text },
+                        investedAmount.length > 8 && { fontSize: 28 },
+                        investedAmount.length > 6 && investedAmount.length <= 8 && { fontSize: 34 },
+                      ]}
+                      placeholder="0"
+                      placeholderTextColor={colors.textMuted}
+                      keyboardType="numeric"
+                      value={investedAmount}
+                      onChangeText={setInvestedAmount}
+                    />
+                  </View>
+
+                  <View style={styles.presetRow}>
+                    {[5000, 10000, 25000, 50000, 100000].map((val) => (
                       <TouchableOpacity
-                        key={plat}
+                        key={val}
                         style={[
                           styles.presetChip,
-                          {
-                            backgroundColor: isSel ? colors.primaryLight : colors.cardElevated,
-                            borderColor: isSel ? colors.primary : colors.borderLight,
-                          },
+                          { backgroundColor: colors.cardElevated, borderColor: colors.borderLight },
                         ]}
-                        onPress={() => setPlatformName(plat)}
+                        onPress={() => {
+                          try {
+                            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                          } catch {}
+                          setInvestedAmount(String(validInvAmt + val));
+                        }}
                       >
-                        <Text style={{ fontSize: 11, fontWeight: '600', color: isSel ? colors.primary : colors.textSecondary }}>
-                          {plat}
+                        <Text style={[styles.presetChipText, { color: colors.textSecondary }]}>
+                          +{val >= 100000 ? `${val / 100000}L` : `${val / 1000}k`}
                         </Text>
                       </TouchableOpacity>
-                    );
-                  })}
-                </View>
-              </ScrollView>
-              <TextInput
-                style={[
-                  styles.savedInput,
-                  { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
-                ]}
-                placeholder="Platform name (e.g. Zerodha, SBI, MMTC)"
-                placeholderTextColor={colors.textMuted}
-                value={platformName}
-                onChangeText={setPlatformName}
-                onFocus={() => setTimeout(() => investScrollRef.current?.scrollTo({ y: 260, animated: true }), 180)}
-              />
+                    ))}
+                  </View>
+                </LedgerCard>
 
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary, marginTop: 14 }]}>
-                PLAN / INSTRUMENT NAME *
-              </Text>
-              <TextInput
-                style={[
-                  styles.savedInput,
-                  { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
-                ]}
-                placeholder="e.g. Nifty 50 Index, Sovereign Gold Bond 2026, 1Y FD"
-                placeholderTextColor={colors.textMuted}
-                value={planName}
-                onChangeText={setPlanName}
-                onFocus={() => setTimeout(() => investScrollRef.current?.scrollTo({ y: 340, animated: true }), 180)}
-              />
+                {/* Essential Investment Fields */}
+                <LedgerCard style={styles.detailsCard}>
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>ASSET TYPE</Text>
+                    <View style={styles.chipGrid}>
+                      {(['GOLD', 'STOCK', 'BOND', 'FD'] as const).map((type) => {
+                        const isSel = assetType === type;
+                        const labels: Record<string, { label: string; icon: any }> = {
+                          GOLD: { label: 'Gold', icon: 'cube-outline' },
+                          STOCK: { label: 'Stocks', icon: 'trending-up-outline' },
+                          BOND: { label: 'Bonds', icon: 'shield-checkmark-outline' },
+                          FD: { label: 'FD', icon: 'lock-closed-outline' },
+                        };
+                        return (
+                          <TouchableOpacity
+                            key={type}
+                            style={[
+                              styles.optionChip,
+                              {
+                                backgroundColor: isSel ? colors.brass : colors.cardElevated,
+                                borderColor: isSel ? colors.brass : colors.border,
+                              },
+                            ]}
+                            onPress={() => {
+                              try {
+                                Haptics.selectionAsync();
+                              } catch {}
+                              setAssetType(type);
+                            }}
+                          >
+                            <Ionicons
+                              name={labels[type].icon}
+                              size={14}
+                              color={isSel ? colors.onPrimary : colors.textSecondary}
+                            />
+                            <Text
+                              style={[
+                                styles.optionChipText,
+                                { color: isSel ? colors.onPrimary : colors.textSecondary },
+                              ]}
+                            >
+                              {labels[type].label}
+                            </Text>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
+                  </View>
 
-              <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>CURRENT VALUE (₹)</Text>
-                  <TextInput
-                    style={[
-                      styles.savedInput,
-                      { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
-                    ]}
-                    placeholder={investedAmount || 'Same as invested'}
-                    placeholderTextColor={colors.textMuted}
-                    keyboardType="numeric"
-                    value={currentValuation}
-                    onChangeText={setCurrentValuation}
-                    onFocus={() => setTimeout(() => investScrollRef.current?.scrollToEnd({ animated: true }), 180)}
-                  />
-                </View>
-
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>
-                    {assetType === 'FD' || assetType === 'BOND' ? 'INTEREST % P.A.' : 'UNITS / GRAMS'}
-                  </Text>
-                  <TextInput
-                    style={[
-                      styles.savedInput,
-                      { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
-                    ]}
-                    placeholder={assetType === 'FD' ? '7.5' : '10g / 50 shares'}
-                    placeholderTextColor={colors.textMuted}
-                    value={assetType === 'FD' || assetType === 'BOND' ? interestOrRate : unitLabel}
-                    onChangeText={assetType === 'FD' || assetType === 'BOND' ? setInterestOrRate : setUnitLabel}
-                    onFocus={() => setTimeout(() => investScrollRef.current?.scrollToEnd({ animated: true }), 180)}
-                  />
-                </View>
-              </View>
-
-              <View style={{ flexDirection: 'row', gap: 10, marginTop: 14 }}>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>INVESTMENT DATE</Text>
-                  <TouchableOpacity
-                    style={[
-                      styles.datePickerTrigger,
-                      { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
-                    ]}
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      setCalendarTarget('invested');
-                    }}
-                    activeOpacity={0.75}
-                  >
-                    <Ionicons name="calendar-outline" size={15} color={colors.accent} />
-                    <Text style={[styles.datePickerTriggerText, { color: colors.text }]} numberOfLines={1}>
-                      {formatReadableDate(investedDate)}
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                      PLATFORM / BROKER
                     </Text>
-                  </TouchableOpacity>
-                </View>
-
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.fieldLabel, { color: colors.textSecondary }]}>MATURITY (OPTIONAL)</Text>
-                  <TouchableOpacity
-                    style={[
-                      styles.datePickerTrigger,
-                      { backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
-                    ]}
-                    onPress={() => {
-                      Keyboard.dismiss();
-                      setCalendarTarget('maturity');
-                    }}
-                    activeOpacity={0.75}
-                  >
-                    <Ionicons name="calendar-outline" size={15} color={colors.accent} />
-                    <Text
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false}>
+                      <View style={styles.horizontalChips}>
+                        {PLATFORM_PRESETS.map((plat) => {
+                          const isSel = platformName === plat;
+                          return (
+                            <TouchableOpacity
+                              key={plat}
+                              style={[
+                                styles.presetChip,
+                                {
+                                  backgroundColor: isSel
+                                    ? colors.brassLight
+                                    : colors.cardElevated,
+                                  borderColor: isSel ? colors.brass : colors.borderLight,
+                                },
+                              ]}
+                              onPress={() => setPlatformName(plat)}
+                            >
+                              <Text
+                                style={[
+                                  styles.presetChipText,
+                                  { color: isSel ? colors.brass : colors.textSecondary },
+                                ]}
+                              >
+                                {plat}
+                              </Text>
+                            </TouchableOpacity>
+                          );
+                        })}
+                      </View>
+                    </ScrollView>
+                    <TextInput
                       style={[
-                        styles.datePickerTriggerText,
-                        { color: maturityDate ? colors.text : colors.textMuted },
+                        styles.input,
+                        {
+                          color: colors.text,
+                          backgroundColor: colors.inputBackground,
+                          borderColor: colors.inputBorder,
+                        },
                       ]}
-                      numberOfLines={1}
-                    >
-                      {formatReadableDate(maturityDate, 'Optional')}
+                      placeholder="Platform name (e.g. Zerodha, SBI, MMTC)"
+                      placeholderTextColor={colors.textMuted}
+                      value={platformName}
+                      onChangeText={setPlatformName}
+                    />
+                  </View>
+
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                      PLAN / INSTRUMENT NAME
                     </Text>
-                  </TouchableOpacity>
-                </View>
-              </View>
+                    <TextInput
+                      style={[
+                        styles.input,
+                        {
+                          color: colors.text,
+                          backgroundColor: colors.inputBackground,
+                          borderColor: colors.inputBorder,
+                        },
+                      ]}
+                      placeholder="e.g. Nifty 50 Index, Sovereign Gold Bond 2026"
+                      placeholderTextColor={colors.textMuted}
+                      value={planName}
+                      onChangeText={setPlanName}
+                    />
+                  </View>
 
-              <Text style={[styles.fieldLabel, { color: colors.textSecondary, marginTop: 14 }]}>NOTES</Text>
-              <TextInput
+                  <View style={styles.fieldGroup}>
+                    <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                      INVESTMENT DATE
+                    </Text>
+                    <TouchableOpacity
+                      style={[
+                        styles.datePickerTrigger,
+                        {
+                          backgroundColor: colors.inputBackground,
+                          borderColor: colors.inputBorder,
+                        },
+                      ]}
+                      onPress={() => {
+                        Keyboard.dismiss();
+                        setCalendarTarget('invested');
+                      }}
+                      activeOpacity={0.75}
+                    >
+                      <Ionicons name="calendar-outline" size={15} color={colors.brass} />
+                      <Text style={[styles.datePickerTriggerText, { color: colors.text }]}>
+                        {formatReadableDate(investedDate)}
+                      </Text>
+                      <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
+                    </TouchableOpacity>
+                  </View>
+                </LedgerCard>
+
+                {/* Collapsible Valuation, Rate, Maturity & Notes */}
+                <TouchableOpacity
+                  style={[
+                    styles.accordionToggle,
+                    { backgroundColor: colors.card, borderColor: colors.cardBorder },
+                  ]}
+                  onPress={() => {
+                    const next = !showInvestDrawer;
+                    setShowInvestDrawer(next);
+                    if (next) {
+                      setTimeout(() => investScrollRef.current?.scrollToEnd({ animated: true }), 120);
+                    }
+                  }}
+                  activeOpacity={0.8}
+                >
+                  <View style={styles.accordionLeft}>
+                    <Ionicons
+                      name={showInvestDrawer ? 'chevron-up-circle-outline' : 'add-circle-outline'}
+                      size={18}
+                      color={colors.brass}
+                    />
+                    <Text style={[styles.accordionText, { color: colors.text }]}>
+                      {showInvestDrawer
+                        ? 'Hide Valuation & Maturity'
+                        : 'Current Value, Rate, Maturity & Notes'}
+                    </Text>
+                  </View>
+                  <Ionicons
+                    name={showInvestDrawer ? 'chevron-up' : 'chevron-down'}
+                    size={16}
+                    color={colors.textMuted}
+                  />
+                </TouchableOpacity>
+
+                {showInvestDrawer ? (
+                  <LedgerCard style={styles.detailsCard}>
+                    <View style={styles.twoColRow}>
+                      <View style={styles.halfCol}>
+                        <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                          CURRENT VALUE (₹)
+                        </Text>
+                        <TextInput
+                          style={[
+                            styles.input,
+                            styles.tabularInput,
+                            {
+                              color: colors.text,
+                              backgroundColor: colors.inputBackground,
+                              borderColor: colors.inputBorder,
+                            },
+                          ]}
+                          placeholder={investedAmount || 'Same'}
+                          placeholderTextColor={colors.textMuted}
+                          keyboardType="numeric"
+                          value={currentValuation}
+                          onChangeText={setCurrentValuation}
+                        />
+                      </View>
+
+                      <View style={styles.halfCol}>
+                        <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                          {assetType === 'FD' || assetType === 'BOND'
+                            ? 'INTEREST % P.A.'
+                            : 'UNITS / GRAMS'}
+                        </Text>
+                        <TextInput
+                          style={[
+                            styles.input,
+                            styles.tabularInput,
+                            {
+                              color: colors.text,
+                              backgroundColor: colors.inputBackground,
+                              borderColor: colors.inputBorder,
+                            },
+                          ]}
+                          placeholder={assetType === 'FD' ? '7.5' : '10g / 50'}
+                          placeholderTextColor={colors.textMuted}
+                          value={assetType === 'FD' || assetType === 'BOND' ? interestOrRate : unitLabel}
+                          onChangeText={
+                            assetType === 'FD' || assetType === 'BOND'
+                              ? setInterestOrRate
+                              : setUnitLabel
+                          }
+                        />
+                      </View>
+                    </View>
+
+                    <View style={styles.fieldGroup}>
+                      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>
+                        MATURITY DATE (OPTIONAL)
+                      </Text>
+                      <TouchableOpacity
+                        style={[
+                          styles.datePickerTrigger,
+                          {
+                            backgroundColor: colors.inputBackground,
+                            borderColor: colors.inputBorder,
+                          },
+                        ]}
+                        onPress={() => {
+                          Keyboard.dismiss();
+                          setCalendarTarget('maturity');
+                        }}
+                        activeOpacity={0.75}
+                      >
+                        <Ionicons name="calendar-outline" size={15} color={colors.brass} />
+                        <Text
+                          style={[
+                            styles.datePickerTriggerText,
+                            { color: maturityDate ? colors.text : colors.textMuted },
+                          ]}
+                        >
+                          {formatReadableDate(maturityDate, 'Optional')}
+                        </Text>
+                      </TouchableOpacity>
+                    </View>
+
+                    <View style={styles.fieldGroup}>
+                      <Text style={[styles.fieldLabel, { color: colors.textMuted }]}>NOTES</Text>
+                      <TextInput
+                        style={[
+                          styles.input,
+                          {
+                            color: colors.text,
+                            backgroundColor: colors.inputBackground,
+                            borderColor: colors.inputBorder,
+                          },
+                        ]}
+                        placeholder="Optional portfolio notes"
+                        placeholderTextColor={colors.textMuted}
+                        value={investmentNotes}
+                        onChangeText={setInvestmentNotes}
+                        onFocus={() =>
+                          setTimeout(
+                            () => investScrollRef.current?.scrollToEnd({ animated: true }),
+                            180,
+                          )
+                        }
+                      />
+                    </View>
+                  </LedgerCard>
+                ) : null}
+              </ScrollView>
+
+              <View
                 style={[
-                  styles.savedInput,
-                  { color: colors.text, backgroundColor: colors.inputBackground, borderColor: colors.inputBorder },
+                  styles.stickyBar,
+                  { backgroundColor: colors.card, borderTopColor: colors.cardBorder },
                 ]}
-                placeholder="Optional portfolio notes"
-                placeholderTextColor={colors.textMuted}
-                value={investmentNotes}
-                onChangeText={setInvestmentNotes}
-                onFocus={() => setTimeout(() => investScrollRef.current?.scrollToEnd({ animated: true }), 180)}
-              />
+              >
+                <TouchableOpacity
+                  style={[styles.submitBtn, { backgroundColor: colors.brass }]}
+                  onPress={handleSaveInvestment}
+                  disabled={investmentLoading}
+                  activeOpacity={0.85}
+                >
+                  {investmentLoading ? (
+                    <ActivityIndicator size="small" color={colors.onPrimary} />
+                  ) : (
+                    <>
+                      <Ionicons name="trending-up-outline" size={18} color={colors.onPrimary} />
+                      <Text style={[styles.submitBtnText, { color: colors.onPrimary }]}>
+                        Record {formatInr(validInvAmt)} Investment
+                      </Text>
+                    </>
+                  )}
+                </TouchableOpacity>
+              </View>
             </View>
-          </ScrollView>
-
-          <View style={[styles.stickySavingsBar, { backgroundColor: colors.background, borderTopColor: colors.cardBorder }]}>
-            <TouchableOpacity
-              style={[styles.claimWinBtn, { backgroundColor: colors.primary }]}
-              onPress={handleSaveInvestment}
-              disabled={investmentLoading}
-              activeOpacity={0.85}
-            >
-              {investmentLoading ? (
-                <ActivityIndicator size="small" color="#fff" />
-              ) : (
-                <>
-                  <Ionicons name="trending-up" size={18} color="#fff" />
-                  <Text style={styles.claimWinBtnText}>
-                    Record ₹{Math.round(Number.isFinite(parseAmountInput(investedAmount)) && parseAmountInput(investedAmount) > 0 ? parseAmountInput(investedAmount) : 0).toLocaleString('en-IN')} Investment
-                  </Text>
-                </>
-              )}
-            </TouchableOpacity>
-          </View>
-        </View>
-      )}
+          )}
         </>
       )}
 
-      {/* Calendar Date Selector Modal */}
       <CalendarDatePickerModal
         visible={calendarTarget !== null}
         value={
@@ -863,7 +984,6 @@ export default function AddScreen() {
         onClose={() => setCalendarTarget(null)}
       />
 
-      {/* Celebration Toast Modal */}
       <CelebrationToast
         visible={celebrationVisible}
         amount={celebrationAmount}
@@ -879,82 +999,87 @@ const styles = StyleSheet.create({
   screen: {
     flex: 1,
   },
+  bannerWrap: {
+    paddingHorizontal: theme.spacing.lg,
+    paddingTop: 8,
+  },
+  authGateWrap: {
+    padding: theme.spacing.lg,
+  },
   segmentContainer: {
-    paddingHorizontal: 14,
+    paddingHorizontal: theme.spacing.lg,
     paddingTop: 8,
     paddingBottom: 4,
   },
   segmentTrack: {
     flexDirection: 'row',
-    borderRadius: 12,
+    borderRadius: 10,
     borderWidth: 1,
     padding: 3,
     gap: 4,
   },
   segmentBtn: {
     flex: 1,
-    flexDirection: 'row',
+    minWidth: 0,
     alignItems: 'center',
     justifyContent: 'center',
     paddingVertical: 8,
-    borderRadius: 8,
-    gap: 5,
+    paddingHorizontal: 6,
+    borderRadius: 7,
   },
   segmentText: {
     fontSize: 12,
     fontWeight: '700',
   },
-  savedWrapper: {
+  wrapper: {
     flex: 1,
   },
-  savedScroll: {
+  scroll: {
     flex: 1,
   },
-  savedContent: {
-    padding: 14,
+  scrollContent: {
+    padding: theme.spacing.lg,
     paddingBottom: 24,
-    gap: 12,
+    gap: theme.spacing.md,
   },
-  savedAmountCard: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 16,
+  amountCard: {
     alignItems: 'center',
+    gap: 10,
   },
-  savedAmountLabel: {
+  amountLabel: {
     fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 1.1,
-    marginBottom: 6,
+    fontWeight: '700',
+    letterSpacing: 0.9,
+    textTransform: 'uppercase',
   },
-  savedAmountInputRow: {
+  amountInputRow: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
+    maxWidth: '92%',
   },
-  savedCurrencySymbol: {
+  currencySymbol: {
     fontSize: 32,
     fontWeight: '800',
     marginRight: 4,
   },
-  savedAmountInput: {
+  amountInput: {
     fontSize: 40,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],
-    minWidth: 120,
+    minWidth: 100,
     textAlign: 'center',
   },
   presetRow: {
     flexDirection: 'row',
     gap: 6,
-    marginTop: 12,
     flexWrap: 'wrap',
     justifyContent: 'center',
   },
   presetChip: {
-    paddingHorizontal: 10,
+    paddingHorizontal: 11,
     paddingVertical: 5,
-    borderRadius: 8,
+    borderRadius: 9999,
     borderWidth: 1,
   },
   presetChipText: {
@@ -962,23 +1087,24 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     fontVariant: ['tabular-nums'],
   },
-  savedCard: {
-    borderRadius: 14,
-    borderWidth: 1,
-    padding: 16,
+  detailsCard: {
+    gap: 14,
+  },
+  fieldGroup: {
+    gap: 6,
   },
   fieldLabel: {
     fontSize: 10,
-    fontWeight: '800',
+    fontWeight: '700',
     letterSpacing: 0.8,
-    marginBottom: 6,
+    textTransform: 'uppercase',
   },
-  temptationGrid: {
+  chipGrid: {
     flexDirection: 'row',
     flexWrap: 'wrap',
     gap: 6,
   },
-  temptationChip: {
+  optionChip: {
     flexDirection: 'row',
     alignItems: 'center',
     borderWidth: 1,
@@ -987,16 +1113,24 @@ const styles = StyleSheet.create({
     borderRadius: 8,
     gap: 5,
   },
-  temptationChipText: {
-    fontSize: 11,
+  optionChipText: {
+    fontSize: 12,
     fontWeight: '600',
   },
-  savedInput: {
+  horizontalChips: {
+    flexDirection: 'row',
+    gap: 6,
+    marginBottom: 4,
+  },
+  input: {
     borderWidth: 1,
     borderRadius: 10,
     paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 13,
+    paddingVertical: 10,
+    fontSize: 14,
+  },
+  tabularInput: {
+    fontVariant: ['tabular-nums'],
   },
   datePickerTrigger: {
     flexDirection: 'row',
@@ -1009,25 +1143,55 @@ const styles = StyleSheet.create({
   },
   datePickerTriggerText: {
     flex: 1,
+    minWidth: 0,
     fontSize: 13,
     fontWeight: '600',
     fontVariant: ['tabular-nums'],
   },
-  stickySavingsBar: {
-    borderTopWidth: 1,
+  accordionToggle: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderWidth: 1,
+    borderRadius: 12,
+    paddingVertical: 12,
     paddingHorizontal: 14,
+    gap: 8,
+  },
+  accordionLeft: {
+    flex: 1,
+    minWidth: 0,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  accordionText: {
+    fontSize: 13,
+    fontWeight: '700',
+    flexShrink: 1,
+  },
+  twoColRow: {
+    flexDirection: 'row',
+    gap: 10,
+  },
+  halfCol: {
+    flex: 1,
+    gap: 6,
+  },
+  stickyBar: {
+    borderTopWidth: 1,
+    paddingHorizontal: theme.spacing.lg,
     paddingVertical: 12,
   },
-  claimWinBtn: {
+  submitBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    borderRadius: 12,
+    borderRadius: 10,
     paddingVertical: 13,
     gap: 8,
   },
-  claimWinBtnText: {
-    color: '#ffffff',
+  submitBtnText: {
     fontSize: 14,
     fontWeight: '800',
     fontVariant: ['tabular-nums'],

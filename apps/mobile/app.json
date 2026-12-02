@@ -10,14 +10,14 @@
     "splash": {
       "image": "./assets/icon.png",
       "resizeMode": "contain",
-      "backgroundColor": "#F5EFE6"
+      "backgroundColor": "#F7F5F0"
     },
     "android": {
       "package": "com.manohar.finledger",
       "softwareKeyboardLayoutMode": "resize",
       "adaptiveIcon": {
         "foregroundImage": "./assets/adaptive-icon.png",
-        "backgroundColor": "#F5EFE6"
+        "backgroundColor": "#F7F5F0"
       }
     },
     "ios": {

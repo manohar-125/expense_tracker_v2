@@ -6,10 +6,10 @@ export function QuickAddWidget() {
       style={{
         height: 'match_parent',
         width: 'match_parent',
-        backgroundColor: '#F5EFE6',
+        backgroundColor: '#F7F5F0',
         borderRadius: 20,
         borderWidth: 1.5,
-        borderColor: '#D6C6B2',
+        borderColor: '#DED9CE',
         alignItems: 'center',
         justifyContent: 'center',
         padding: 6,
@@ -23,7 +23,7 @@ export function QuickAddWidget() {
           height: 44,
           width: 44,
           borderRadius: 14,
-          backgroundColor: '#3E2723',
+          backgroundColor: '#1B4332',
           alignItems: 'center',
           justifyContent: 'center',
         }}
@@ -33,7 +33,7 @@ export function QuickAddWidget() {
           style={{
             fontSize: 28,
             fontWeight: '700',
-            color: '#F5EFE6',
+            color: '#F7F5F0',
           }}
         />
       </FlexWidget>

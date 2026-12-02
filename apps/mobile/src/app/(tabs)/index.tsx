@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useMemo } from 'react';
 import {
   View,
   Text,
@@ -10,50 +10,55 @@ import {
   Alert,
 } from 'react-native';
 import { useFocusEffect, useRouter } from 'expo-router';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { MonthScroller } from '../../components/MonthScroller';
-import { BudgetGauge } from '../../components/BudgetGauge';
-import { BudgetPlannerSheet } from '../../components/BudgetPlannerSheet';
-import { SignInPromptCard } from '../../components/SignInPromptCard';
-import { ServerSyncBanner } from '../../components/ServerSyncBanner';
-import { toLocalMonthKey } from '../../components/CalendarDatePickerModal';
-import { theme } from '../../theme/colors';
-import { useTheme } from '../../context/ThemeContext';
-import { useAuth } from '../../context/AuthContext';
-import { expenseService, ExpenseItem } from '../../features/expenses/expenseService';
-import { categoryService } from '../../services/categoryService';
-import { investmentService } from '../../services/investmentService';
-import { getApiBaseUrl, markApiCacheStale, subscribeDataSync } from '../../services/api';
-import { triggerServerWakeAndSync } from '../../services/syncQueue';
 import {
   Category,
   ExpenseSummary,
   CategoryBreakdown,
   InvestmentSummary,
 } from '@expense-tracker/shared';
+import {
+  AmountText,
+  LedgerCard,
+  LedgerRow,
+  SectionHeader,
+  theme,
+  useTheme,
+} from '../../theme';
+import { MonthScroller } from '../../components/MonthScroller';
+import { BudgetGauge } from '../../components/BudgetGauge';
+import { BudgetPlannerSheet } from '../../components/BudgetPlannerSheet';
+import { CategoryIcon } from '../../components/CategoryIcon';
+import { SignInPromptCard } from '../../components/SignInPromptCard';
+import { ServerSyncBanner } from '../../components/ServerSyncBanner';
+import { toLocalMonthKey } from '../../components/CalendarDatePickerModal';
+import { useAuth } from '../../context/AuthContext';
+import { expenseService, ExpenseItem } from '../../features/expenses/expenseService';
+import { categoryService } from '../../services/categoryService';
+import { investmentService } from '../../services/investmentService';
+import { getApiBaseUrl, markApiCacheStale, subscribeDataSync } from '../../services/api';
+import { triggerServerWakeAndSync } from '../../services/syncQueue';
+import { formatInr, getTimeGreeting, sumGstInput } from '../../utils/ledger';
 
 const RefreshControl = RNRefreshControl as any;
 
 export default function HomeScreen() {
   const router = useRouter();
-  const { colors } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { colors, isDark, toggleTheme } = useTheme();
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const currentMonthKey = toLocalMonthKey();
   const [selectedMonth, setSelectedMonth] = useState(currentMonthKey);
   const [summary, setSummary] = useState<ExpenseSummary | null>(null);
   const [invSummary, setInvSummary] = useState<InvestmentSummary | null>(null);
-  const [recentExpenses, setRecentExpenses] = useState<ExpenseItem[]>([]);
+  const [monthExpenses, setMonthExpenses] = useState<ExpenseItem[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [refreshing, setRefreshing] = useState(false);
   const [loading, setLoading] = useState(true);
-
-  // Accordion state for Category drilldown
   const [expandedCatIds, setExpandedCatIds] = useState<Record<string, boolean>>({});
-
-  // Budget Planner Sheet Modal
   const [budgetSheetOpen, setBudgetSheetOpen] = useState(false);
-  const [exporting, setExporting] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const loadData = useCallback(async () => {
@@ -61,7 +66,7 @@ export default function HomeScreen() {
     if (!isAuthenticated || !user?.id) {
       setSummary(null);
       setInvSummary(null);
-      setRecentExpenses([]);
+      setMonthExpenses([]);
       setCategories([]);
       setLoadError(null);
       setLoading(false);
@@ -76,7 +81,7 @@ export default function HomeScreen() {
         investmentService.getSummary().catch(() => null),
       ]);
       setSummary(sum);
-      setRecentExpenses(expenses.slice(0, 5));
+      setMonthExpenses(expenses);
       setCategories(cats);
       setInvSummary(invSum);
     } catch (e: any) {
@@ -88,7 +93,6 @@ export default function HomeScreen() {
 
   useFocusEffect(
     useCallback(() => {
-      // Background silent revalidation: don't flash full screen spinner if we already have data
       loadData();
     }, [loadData]),
   );
@@ -103,7 +107,7 @@ export default function HomeScreen() {
     setRefreshing(true);
     try {
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch { }
+    } catch {}
     markApiCacheStale();
     await triggerServerWakeAndSync(getApiBaseUrl, undefined, true);
     await loadData();
@@ -113,7 +117,7 @@ export default function HomeScreen() {
   const toggleCategoryExpand = (catId: string) => {
     try {
       Haptics.selectionAsync();
-    } catch { }
+    } catch {}
     setExpandedCatIds((prev) => ({
       ...prev,
       [catId]: !prev[catId],
@@ -123,7 +127,7 @@ export default function HomeScreen() {
   const promptSignIn = () => {
     Alert.alert(
       'Sign In Required',
-      'Sign in from the Settings tab to manage budgets or export your personal data.',
+      'Sign in from Settings to manage budgets and view your personal ledger.',
       [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Go to Settings', onPress: () => router.push('/(tabs)/settings') },
@@ -131,367 +135,281 @@ export default function HomeScreen() {
     );
   };
 
-  const handleExportCsv = async () => {
-    if (!isAuthenticated) {
-      promptSignIn();
-      return;
-    }
-    setExporting(true);
-    try {
-      Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    } catch { }
-    try {
-      await expenseService.shareCsv(selectedMonth);
-    } catch (err: any) {
-      Alert.alert('Export Error', err.message || 'Could not export CSV');
-    } finally {
-      setExporting(false);
-    }
-  };
-
   const totalSpent = summary?.totalAmount || 0;
   const totalBudget = summary?.monthlyBudget ?? 50000;
   const totalSaved = summary?.savings?.totalSaved || 0;
-  const savingsWins = summary?.savings?.savingsCount || 0;
   const streakDays = summary?.savings?.streakDays || 0;
   const safePace = summary?.safeDailyPace || 0;
   const projectedSpend = summary?.projectedMonthlySpend || 0;
+  const gstInputTotal = useMemo(() => sumGstInput(monthExpenses), [monthExpenses]);
+  const recentExpenses = useMemo(() => monthExpenses.slice(0, 5), [monthExpenses]);
+  const topCategories = summary?.categoryBreakdown || [];
+  const isProjectedOver = totalBudget > 0 && projectedSpend > totalBudget;
 
-  const topCategories = summary?.categoryBreakdown ? summary.categoryBreakdown.slice(0, 4) : [];
+  const userHandle = user?.email ? user.email.split('@')[0] : null;
+  const greetingText = getTimeGreeting();
 
   return (
     <ScrollView
       style={[styles.container, { backgroundColor: colors.background }]}
-      contentContainerStyle={styles.contentContainer}
+      contentContainerStyle={[
+        styles.contentContainer,
+        { paddingTop: Math.max(insets.top + 8, 16) },
+      ]}
       refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}
+      showsVerticalScrollIndicator={false}
     >
-      {/* Top Header Row with Actions */}
-      <View style={[styles.headerRow, { backgroundColor: colors.background }]}>
-        <View style={styles.headerTextWrap}>
-          <Text style={[styles.headerGreeting, { color: colors.text }]}>Personal Finance Book</Text>
-          <Text style={[styles.headerSub, { color: colors.textSecondary }]}>Personal Ledger & Wealth</Text>
+      {/* Top Header: Greeting + Light/Dark Quick Toggle + < Month Year > */}
+      <View style={styles.headerBlock}>
+        <View style={styles.headerTopRow}>
+          <View style={styles.greetingWrap}>
+            <Text
+              style={[styles.eyebrow, { color: colors.textMuted }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              {userHandle ? `${greetingText}, ${userHandle}` : greetingText}
+            </Text>
+            <Text
+              style={[styles.headerTitle, { color: colors.text }]}
+              numberOfLines={1}
+              ellipsizeMode="tail"
+            >
+              Personal Passbook
+            </Text>
+          </View>
+
+          <View style={styles.headerActions}>
+            <TouchableOpacity
+              style={[
+                styles.iconBtn,
+                { backgroundColor: colors.card, borderColor: colors.cardBorder },
+              ]}
+              onPress={() => {
+                try {
+                  Haptics.selectionAsync();
+                } catch {}
+                toggleTheme();
+              }}
+              accessibilityLabel="Toggle light or dark theme"
+              activeOpacity={0.75}
+            >
+              <Ionicons
+                name={isDark ? 'sunny-outline' : 'moon-outline'}
+                size={18}
+                color={isDark ? colors.brass : colors.primaryInk}
+              />
+            </TouchableOpacity>
+
+            <TouchableOpacity
+              style={[
+                styles.iconBtn,
+                { backgroundColor: colors.card, borderColor: colors.cardBorder },
+              ]}
+              onPress={() => {
+                if (!isAuthenticated) {
+                  promptSignIn();
+                  return;
+                }
+                try {
+                  Haptics.selectionAsync();
+                } catch {}
+                setBudgetSheetOpen(true);
+              }}
+              accessibilityLabel="Open budget planner"
+              activeOpacity={0.75}
+            >
+              <Ionicons name="options-outline" size={18} color={colors.text} />
+            </TouchableOpacity>
+          </View>
         </View>
 
-        <View style={styles.headerActions}>
-          <TouchableOpacity
-            style={[styles.headerIconBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-            onPress={() => {
-              if (!isAuthenticated) {
-                promptSignIn();
-                return;
-              }
-              try {
-                Haptics.selectionAsync();
-              } catch { }
-              setBudgetSheetOpen(true);
-            }}
-            activeOpacity={0.7}
-          >
-            <Ionicons name="options-outline" size={18} color={colors.text} />
-          </TouchableOpacity>
-
-          <TouchableOpacity
-            style={[styles.headerIconBtn, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-            onPress={handleExportCsv}
-            disabled={exporting}
-            activeOpacity={0.7}
-          >
-            {exporting ? (
-              <ActivityIndicator size="small" color={colors.primary} />
-            ) : (
-              <Ionicons name="download-outline" size={18} color={colors.text} />
-            )}
-          </TouchableOpacity>
-        </View>
+        <MonthScroller
+          variant="stepper"
+          selectedMonth={selectedMonth}
+          onSelectMonth={(month) => setSelectedMonth(month)}
+        />
       </View>
-
-      {/* Month Selector Pill */}
-      <MonthScroller
-        selectedMonth={selectedMonth}
-        onSelectMonth={(month) => setSelectedMonth(month)}
-      />
 
       {loading || authLoading ? (
         <View style={styles.centerLoading}>
-          <ActivityIndicator size="large" color={colors.primary} />
-          <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Loading financial metrics...</Text>
+          <ActivityIndicator size="large" color={colors.primaryInk} />
         </View>
       ) : (
         <View style={styles.body}>
           <ServerSyncBanner />
+
           {!isAuthenticated ? (
-            <SignInPromptCard
-              title="Welcome to Personal Finance Book"
-              subtitle="Sign in from the Settings tab to view your personal dashboard, budgets, and transactions."
-            />
+            <SignInPromptCard />
           ) : null}
+
           {isAuthenticated && loadError && !summary ? (
-            <View style={[styles.errorCard, { backgroundColor: colors.dangerLight, borderColor: colors.danger }]}>
-              <Text style={[styles.errorCardText, { color: colors.danger }]}>{loadError}</Text>
-              <TouchableOpacity style={[styles.retryBtn, { backgroundColor: colors.danger }]} onPress={loadData}>
-                <Text style={styles.retryBtnText}>Retry</Text>
+            <LedgerCard variant="danger" style={styles.errorCard}>
+              <Text style={[styles.errorCardText, { color: colors.danger }]} numberOfLines={2}>
+                {loadError}
+              </Text>
+              <TouchableOpacity
+                style={[styles.retryBtn, { backgroundColor: colors.danger }]}
+                onPress={loadData}
+              >
+                <Text style={[styles.retryBtnText, { color: colors.onPrimary }]}>Retry</Text>
               </TouchableOpacity>
-            </View>
+            </LedgerCard>
           ) : null}
-          {/* ======================================================== */}
-          {/* BLOCK 1: Hero Financial Health & Mindful Savings Strip   */}
-          {/* ======================================================== */}
-          <View style={styles.blockOneContainer}>
-            {/* Monthly Budget Gauge */}
-            <BudgetGauge
-              spent={totalSpent}
-              budget={totalBudget}
-              daysRemaining={summary?.daysRemaining || 0}
-              dailyAverage={summary?.dailyAverage || 0}
-            />
 
-            {/* Compact Mindful Wealth Kept Strip */}
-            <TouchableOpacity
-              style={[
-                styles.wealthKeptStrip,
-                { backgroundColor: colors.savingsLight, borderColor: colors.cardBorder },
-              ]}
-              onPress={() => router.push('/(tabs)/add')}
-              activeOpacity={0.85}
-            >
-              <View style={styles.wealthStripLeft}>
-                <View style={[styles.wealthIconCircle, { backgroundColor: colors.card }]}>
-                  <Ionicons name="sparkles" size={14} color={colors.accent} />
-                </View>
-                <View style={styles.wealthTextWrap}>
-                  <Text style={[styles.wealthTitle, { color: colors.text }]} numberOfLines={1}>
-                    ₹{totalSaved.toLocaleString('en-IN')} Kept · {savingsWins}{' '}
-                    {savingsWins === 1 ? 'win' : 'wins'}
-                  </Text>
-                  <Text style={[styles.wealthSub, { color: colors.accent }]} numberOfLines={1}>
-                    {Boolean(streakDays > 0) ? `${streakDays}d streak · ` : ''}Money safe in pocket
-                  </Text>
-                </View>
-              </View>
+          {/* 1. Classical Budget & Mindful Savings Ledger Card */}
+          <BudgetGauge
+            spent={totalSpent}
+            budget={totalBudget}
+            savedAmount={totalSaved}
+            streakDays={streakDays}
+            onPressBudget={() => {
+              if (!isAuthenticated) {
+                promptSignIn();
+                return;
+              }
+              setBudgetSheetOpen(true);
+            }}
+            onPressSavings={() => router.push('/(tabs)/add')}
+          />
 
-              <View style={[styles.wealthActionPill, { backgroundColor: colors.card }]}>
-                <Text style={[styles.wealthActionText, { color: colors.accent }]}>+ Log Win</Text>
-                <Ionicons name="chevron-forward" size={14} color={colors.accent} />
-              </View>
-            </TouchableOpacity>
-          </View>
-
-          {/* ======================================================== */}
-          {/* BLOCK 2: Exactly 3 Essential Pulse Bento Tiles           */}
-          {/* ======================================================== */}
-          <View style={styles.pulseRow}>
-            {/* Tile 1: Safe / Day */}
-            <View style={[styles.pulseCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <View style={[styles.pulseIconWrap, { backgroundColor: colors.primaryLight }]}>
-                <Ionicons name="speedometer-outline" size={16} color={colors.primary} />
-              </View>
-              <Text style={[styles.pulseLabel, { color: colors.textMuted }]} numberOfLines={1}>
-                SAFE / DAY
-              </Text>
-              <Text
-                style={[styles.pulseValue, { color: colors.text }]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.75}
-              >
-                ₹{Math.round(safePace).toLocaleString('en-IN')}
-              </Text>
-            </View>
-
-            {/* Tile 2: Est. Total */}
-            <View style={[styles.pulseCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <View
-                style={[
-                  styles.pulseIconWrap,
-                  {
-                    backgroundColor: colors.primaryLight,
-                  },
-                ]}
-              >
-                <Ionicons
-                  name={
-                    totalBudget > 0 && projectedSpend > totalBudget
-                      ? 'alert-circle-outline'
-                      : 'trending-up-outline'
-                  }
-                  size={16}
-                  color={
-                    totalBudget > 0 && projectedSpend > totalBudget
-                      ? colors.outflow
-                      : colors.success
-                  }
+          {/* 2. Single 3-Metric Row: Safe / Day | Est. Month-End | GST Input */}
+          <LedgerCard noPadding style={styles.metricsCard}>
+            <View style={styles.metricsRow}>
+              <View style={styles.metricCell}>
+                <Text style={[styles.metricLabel, { color: colors.textMuted }]} numberOfLines={1}>
+                  SAFE / DAY
+                </Text>
+                <AmountText
+                  amount={safePace}
+                  size="md"
+                  tone="primary"
+                  minimumFontScale={0.7}
                 />
               </View>
-              <Text style={[styles.pulseLabel, { color: colors.textMuted }]} numberOfLines={1}>
-                EST. TOTAL
-              </Text>
-              <Text
-                style={[
-                  styles.pulseValue,
-                  { color: totalBudget > 0 && projectedSpend > totalBudget ? colors.outflow : colors.text },
-                ]}
-                numberOfLines={1}
-                adjustsFontSizeToFit
-                minimumFontScale={0.75}
-              >
-                ₹{Math.round(projectedSpend).toLocaleString('en-IN')}
-              </Text>
-            </View>
-          </View>
 
-          {/* ======================================================== */}
-          {/* Classical Portfolio Snapshot Ledger Card                 */}
-          {/* ======================================================== */}
-          <TouchableOpacity
-            style={[styles.portfolioSnapshotCard, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}
-            onPress={() => router.push('/(tabs)/portfolio')}
-            activeOpacity={0.8}
-          >
-            <View style={styles.portfolioTopRow}>
-              <View style={styles.portfolioTitleWrap}>
-                <View style={[styles.portfolioIconPill, { backgroundColor: colors.primaryLight }]}>
-                  <Ionicons name="trending-up" size={16} color={colors.primary} />
-                </View>
-                <View>
-                  <Text style={[styles.portfolioCardLabel, { color: colors.textMuted }]}>
-                    INVESTMENT PORTFOLIO
-                  </Text>
-                  <Text style={[styles.portfolioNetWorth, { color: colors.text }]}>
-                    ₹{Math.round(invSummary?.totalCurrentValue || 0).toLocaleString('en-IN')}
-                  </Text>
-                </View>
+              <View style={[styles.metricDivider, { backgroundColor: colors.divider }]} />
+
+              <View style={styles.metricCell}>
+                <Text style={[styles.metricLabel, { color: colors.textMuted }]} numberOfLines={1}>
+                  EST. MONTH-END
+                </Text>
+                <AmountText
+                  amount={projectedSpend}
+                  size="md"
+                  tone={isProjectedOver ? 'expense' : 'default'}
+                  minimumFontScale={0.7}
+                />
               </View>
 
-              <View style={[styles.portfolioActionPill, { backgroundColor: colors.primaryLight }]}>
-                <Text style={[styles.portfolioActionText, { color: colors.primary }]}>Portfolio ›</Text>
+              <View style={[styles.metricDivider, { backgroundColor: colors.divider }]} />
+
+              <View style={styles.metricCell}>
+                <Text style={[styles.metricLabel, { color: colors.textMuted }]} numberOfLines={1}>
+                  GST INPUT
+                </Text>
+                <AmountText
+                  amount={gstInputTotal}
+                  size="md"
+                  tone={gstInputTotal > 0 ? 'investment' : 'muted'}
+                  minimumFontScale={0.7}
+                />
               </View>
             </View>
+          </LedgerCard>
 
-            <View style={[styles.portfolioHairline, { backgroundColor: colors.divider }]} />
+          {/* 3. Expandable High-Level -> Low-Level Category Breakdown */}
+          {topCategories.length > 0 ? (
+            <LedgerCard style={styles.sectionCard}>
+              <SectionHeader
+                title="Category Breakdown"
+                actionLabel="Reports →"
+                onActionPress={() => router.push('/reports')}
+              />
 
-            <View style={styles.portfolioStatsRow}>
-              <View style={styles.portfolioStatCol}>
-                <Text style={[styles.portfolioStatLabel, { color: colors.textSecondary }]}>
-                  Invested Capital
-                </Text>
-                <Text style={[styles.portfolioStatVal, { color: colors.text }]}>
-                  ₹{Math.round(invSummary?.totalInvested || 0).toLocaleString('en-IN')}
-                </Text>
-              </View>
-
-              <View style={[styles.portfolioVertDivider, { backgroundColor: colors.divider }]} />
-
-              <View style={styles.portfolioStatCol}>
-                <Text style={[styles.portfolioStatLabel, { color: colors.textSecondary }]}>
-                  Net Unrealized Gain
-                </Text>
-                <Text
-                  style={[
-                    styles.portfolioStatValGain,
-                    {
-                      color:
-                        (invSummary?.totalGainLoss || 0) >= 0
-                          ? colors.success
-                          : colors.danger,
-                    },
-                  ]}
-                >
-                  {(invSummary?.totalGainLoss || 0) >= 0 ? '+' : ''}
-                  ₹{Math.round(invSummary?.totalGainLoss || 0).toLocaleString('en-IN')} (
-                  {(invSummary?.totalGainLoss || 0) >= 0 ? '+' : ''}
-                  {(invSummary?.totalGainLossPercent || 0).toFixed(1)}%)
-                </Text>
-              </View>
-            </View>
-          </TouchableOpacity>
-
-          {/* ======================================================== */}
-          {/* BLOCK 3: Top Categories Accordion & Last 5 Transactions   */}
-          {/* ======================================================== */}
-
-          {/* Top 4 Spend Categories */}
-          {Boolean(topCategories.length > 0) ? (
-            <View style={[styles.cardBlock, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-              <View style={styles.cardBlockHeader}>
-                <View>
-                  <Text style={[styles.cardBlockTitle, { color: colors.text }]}>Top Categories</Text>
-                  <Text style={[styles.cardBlockSub, { color: colors.textSecondary }]}>Tap to view sub-category spend</Text>
-                </View>
-                <TouchableOpacity onPress={() => router.push('/reports')}>
-                  <Text style={[styles.cardBlockAction, { color: colors.accent }]}>Reports →</Text>
-                </TouchableOpacity>
-              </View>
-
-              <View style={styles.categoryStack}>
-                {topCategories.map((cat: CategoryBreakdown) => {
+              <View style={styles.categoryList}>
+                {topCategories.map((cat: CategoryBreakdown, idx: number) => {
                   const isExpanded = !!expandedCatIds[cat.id];
-                  const catColor = colors.accent;
-                  const catIcon = (cat.icon as any) || 'folder';
-                  const percentOfTotal = cat.percentage;
                   const hasSubCategories = Boolean(cat.subCategories && cat.subCategories.length > 0);
+                  const isLast = idx === topCategories.length - 1;
 
                   return (
-                    <View key={cat.id} style={[styles.catItemWrapper, { borderBottomColor: colors.divider }]}>
+                    <View
+                      key={cat.id}
+                      style={[
+                        styles.catBlock,
+                        !isLast && { borderBottomWidth: 1, borderBottomColor: colors.divider },
+                      ]}
+                    >
                       <TouchableOpacity
-                        style={styles.catItemRow}
+                        style={styles.catRow}
                         onPress={() => toggleCategoryExpand(cat.id)}
-                        activeOpacity={0.7}
+                        activeOpacity={0.72}
                       >
-                        <View style={[styles.catIconPill, { backgroundColor: colors.primaryLight }]}>
-                          <Ionicons name={catIcon} size={16} color={catColor} />
-                        </View>
+                        <CategoryIcon categoryName={cat.name} iconOverride={cat.icon} size={34} />
 
-                        <View style={styles.catContentWrap}>
-                          <View style={styles.catNameAndAmountRow}>
-                            <Text style={[styles.catNameText, { color: colors.text }]} numberOfLines={1}>
+                        <View style={styles.catMiddle}>
+                          <View style={styles.catTopLine}>
+                            <Text
+                              style={[styles.catName, { color: colors.text }]}
+                              numberOfLines={1}
+                              ellipsizeMode="tail"
+                            >
                               {cat.name}
                             </Text>
-                            <Text style={[styles.catAmountText, { color: colors.text }]} numberOfLines={1}>
-                              ₹{Math.round(cat.amount).toLocaleString('en-IN')}
-                            </Text>
+                            <AmountText amount={cat.amount} size="sm" />
                           </View>
 
-                          <View style={[styles.catTrackBar, { backgroundColor: colors.cardElevated }]}>
-                            <View
-                              style={[
-                                styles.catTrackFill,
-                                {
-                                  width: `${Math.min(100, Math.max(3, percentOfTotal))}%` as any,
-                                  backgroundColor: catColor,
-                                },
-                              ]}
-                            />
+                          <View style={styles.catProgressRow}>
+                            <View style={[styles.catTrack, { backgroundColor: colors.cardElevated }]}>
+                              <View
+                                style={[
+                                  styles.catFill,
+                                  {
+                                    width: `${Math.min(100, Math.max(3, cat.percentage))}%` as any,
+                                    backgroundColor: colors.primaryInk,
+                                  },
+                                ]}
+                              />
+                            </View>
+                            <Text style={[styles.catPct, { color: colors.textMuted }]} numberOfLines={1}>
+                              {cat.percentage}%
+                            </Text>
                           </View>
                         </View>
 
                         <Ionicons
                           name={isExpanded ? 'chevron-up' : 'chevron-down'}
-                          size={14}
+                          size={15}
                           color={colors.textMuted}
                           style={styles.catChevron}
                         />
                       </TouchableOpacity>
 
-                      {/* Sub-Category Accordion Content */}
-                      {Boolean(isExpanded) ? (
-                        <View style={[styles.subAccordionBox, { borderLeftColor: colors.border }]}>
+                      {isExpanded ? (
+                        <View style={[styles.subList, { borderLeftColor: colors.border }]}>
                           {hasSubCategories ? (
                             cat.subCategories.map((sub) => (
                               <View key={sub.id} style={styles.subRow}>
-                                <View style={styles.subRowLeft}>
-                                  <View style={[styles.subDot, { backgroundColor: catColor }]} />
-                                  <Text style={[styles.subNameText, { color: colors.textSecondary }]} numberOfLines={1}>
-                                    {sub.name}
+                                <Text
+                                  style={[styles.subName, { color: colors.textSecondary }]}
+                                  numberOfLines={1}
+                                  ellipsizeMode="tail"
+                                >
+                                  {sub.name}
+                                </Text>
+                                <View style={styles.subRight}>
+                                  <AmountText amount={sub.amount} size="xs" tone="default" />
+                                  <Text style={[styles.subPct, { color: colors.textMuted }]}>
+                                    {sub.percentage}%
                                   </Text>
                                 </View>
-                                <Text style={[styles.subAmountText, { color: colors.text }]} numberOfLines={1}>
-                                  ₹{Math.round(sub.amount).toLocaleString('en-IN')}{' '}
-                                  <Text style={[styles.subPercentText, { color: colors.textMuted }]}>({sub.percentage}%)</Text>
-                                </Text>
                               </View>
                             ))
                           ) : (
-                            <Text style={[styles.noSubText, { color: colors.textMuted }]}>All expenses logged in General</Text>
+                            <Text style={[styles.noSubText, { color: colors.textMuted }]}>
+                              General
+                            </Text>
                           )}
                         </View>
                       ) : null}
@@ -499,88 +417,88 @@ export default function HomeScreen() {
                   );
                 })}
               </View>
-            </View>
+            </LedgerCard>
           ) : null}
 
-          {/* Last 5 Transactions */}
-          <View style={[styles.cardBlock, { backgroundColor: colors.card, borderColor: colors.cardBorder }]}>
-            <View style={styles.cardBlockHeader}>
-              <View>
-                <Text style={[styles.cardBlockTitle, { color: colors.text }]}>Recent Transactions</Text>
-                <Text style={[styles.cardBlockSub, { color: colors.textSecondary }]}>Latest outflows</Text>
-              </View>
-              <TouchableOpacity onPress={() => router.push('/(tabs)/expenses')}>
-                <Text style={[styles.cardBlockAction, { color: colors.accent }]}>View All →</Text>
-              </TouchableOpacity>
-            </View>
+          {/* 4. Last 5 Ledger Entries */}
+          <LedgerCard style={styles.sectionCard}>
+            <SectionHeader
+              title="Recent Ledger Entries"
+              actionLabel="View All →"
+              onActionPress={() => router.push('/(tabs)/expenses')}
+            />
 
             {recentExpenses.length === 0 ? (
-              <View style={styles.emptyStateBox}>
-                <Ionicons name="receipt-outline" size={28} color={colors.textMuted} />
-                <Text style={[styles.emptyStateText, { color: colors.textSecondary }]}>No expenses logged this month</Text>
+              <View style={styles.emptyBox}>
+                <Ionicons name="receipt-outline" size={26} color={colors.textMuted} />
+                <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+                  No entries recorded this month
+                </Text>
                 <TouchableOpacity
-                  style={[styles.emptyAddBtn, { backgroundColor: colors.primary }]}
+                  style={[styles.emptyBtn, { backgroundColor: colors.primary }]}
                   onPress={() => router.push('/(tabs)/add')}
-                  activeOpacity={0.8}
+                  activeOpacity={0.82}
                 >
-                  <Ionicons name="add" size={14} color="#ffffff" />
-                  <Text style={styles.emptyAddBtnText}>Log First Entry</Text>
+                  <Ionicons name="add" size={14} color={colors.onPrimary} />
+                  <Text style={[styles.emptyBtnText, { color: colors.onPrimary }]}>Log Entry</Text>
                 </TouchableOpacity>
               </View>
             ) : (
-              <View style={styles.transactionList}>
-                {recentExpenses.map((exp) => {
-                  const displayAmount = exp.amount;
-
-                  return (
-                    <TouchableOpacity
-                      key={exp.id}
-                      style={[styles.txRow, { borderBottomColor: colors.divider }]}
-                      onPress={() => router.push(`/expense/${exp.id}`)}
-                      activeOpacity={0.7}
-                    >
-                      <View
-                        style={[
-                          styles.txIconBox,
-                          { backgroundColor: colors.primaryLight },
-                        ]}
-                      >
-                        <Ionicons
-                          name={(exp.categoryIcon as any) || 'receipt-outline'}
-                          size={16}
-                          color={colors.accent}
-                        />
-                      </View>
-
-                      <View style={styles.txMainInfo}>
-                        <Text style={[styles.txTitle, { color: colors.text }]} numberOfLines={1} ellipsizeMode="tail">
-                          {exp.description || exp.categoryName || 'Expense'}
-                        </Text>
-                        <Text style={[styles.txSubtitle, { color: colors.textMuted }]} numberOfLines={1} ellipsizeMode="tail">
-                          {exp.categoryName} • {exp.subCategoryName || 'General'} • {exp.expenseDate}
-                        </Text>
-                      </View>
-
-                      <View style={styles.txRightCol}>
-                        <Text
-                          style={[styles.txAmount, { color: colors.text }]}
-                          numberOfLines={1}
-                          adjustsFontSizeToFit
-                          minimumFontScale={0.8}
-                        >
-                          ₹{Math.round(displayAmount).toLocaleString('en-IN')}
-                        </Text>
-                      </View>
-                    </TouchableOpacity>
-                  );
-                })}
+              <View style={styles.entriesList}>
+                {recentExpenses.map((exp, idx) => (
+                  <LedgerRow
+                    key={exp.id}
+                    title={exp.description || exp.categoryName || 'Expense'}
+                    subtitle={`${exp.categoryName || 'Expense'}${
+                      exp.subCategoryName && exp.subCategoryName !== 'General'
+                        ? ` › ${exp.subCategoryName}`
+                        : ''
+                    } · ${exp.expenseDate}`}
+                    left={
+                      <CategoryIcon
+                        categoryName={exp.categoryName}
+                        iconOverride={exp.categoryIcon}
+                        size={36}
+                      />
+                    }
+                    right={<AmountText amount={exp.amount} forceSign="-" tone="expense" size="sm" />}
+                    showDivider={idx < recentExpenses.length - 1}
+                    onPress={() => router.push(`/expense/${exp.id}`)}
+                  />
+                ))}
               </View>
             )}
-          </View>
+          </LedgerCard>
+
+          {/* Compact Portfolio Link Row */}
+          {invSummary && (invSummary.totalCurrentValue > 0 || invSummary.totalInvested > 0) ? (
+            <LedgerCard
+              onPress={() => router.push('/(tabs)/portfolio')}
+              style={styles.portfolioCard}
+            >
+              <LedgerRow
+                title="Investment Portfolio"
+                subtitle={`Invested ${formatInr(invSummary.totalInvested)} · ${
+                  invSummary.totalGainLoss >= 0 ? '+' : ''
+                }${invSummary.totalGainLossPercent.toFixed(1)}%`}
+                left={
+                  <View
+                    style={[
+                      styles.portfolioBadge,
+                      { backgroundColor: colors.brassLight, borderColor: colors.borderLight },
+                    ]}
+                  >
+                    <Ionicons name="trending-up-outline" size={18} color={colors.brass} />
+                  </View>
+                }
+                right={<AmountText amount={invSummary.totalCurrentValue} tone="investment" size="md" />}
+                style={{ paddingVertical: 0 }}
+              />
+            </LedgerCard>
+          ) : null}
         </View>
       )}
 
-      {/* Budget Planner Sheet */}
       <BudgetPlannerSheet
         visible={budgetSheetOpen}
         month={selectedMonth}
@@ -595,463 +513,227 @@ export default function HomeScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-    backgroundColor: theme.colors.background,
   },
   contentContainer: {
-    paddingBottom: 40,
-  },
-  headerRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
     paddingHorizontal: theme.spacing.lg,
-    paddingTop: 12,
-    paddingBottom: 8,
-    backgroundColor: theme.colors.background,
+    paddingBottom: 32,
   },
-  headerTextWrap: {
+  headerBlock: {
+    gap: 12,
+    marginBottom: 12,
+  },
+  headerTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 12,
+  },
+  greetingWrap: {
     flex: 1,
-    marginRight: 10,
+    minWidth: 0,
   },
-  headerGreeting: {
-    fontSize: 18,
-    fontWeight: '800',
-    color: theme.colors.text,
-    letterSpacing: -0.3,
-  },
-  headerSub: {
+  eyebrow: {
     fontSize: 12,
-    color: theme.colors.textSecondary,
+    fontWeight: '600',
+  },
+  headerTitle: {
+    fontSize: 20,
+    fontWeight: '800',
+    letterSpacing: -0.4,
     marginTop: 1,
   },
   headerActions: {
     flexDirection: 'row',
-    gap: 8,
     alignItems: 'center',
+    gap: 8,
+    flexShrink: 0,
   },
-  headerIconBtn: {
+  iconBtn: {
     width: 36,
     height: 36,
-    borderRadius: theme.radius.sm,
-    backgroundColor: theme.colors.card,
+    borderRadius: 10,
     borderWidth: 1,
-    borderColor: theme.colors.cardBorder,
     alignItems: 'center',
     justifyContent: 'center',
   },
   centerLoading: {
-    padding: 60,
+    paddingVertical: 64,
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  loadingText: {
-    marginTop: 12,
-    fontSize: 13,
-    color: theme.colors.textSecondary,
   },
   body: {
-    padding: theme.spacing.lg,
-    gap: 16,
-  },
-
-  // BLOCK 1: Hero & Mindful Strip
-  blockOneContainer: {
-    gap: 10,
-  },
-  wealthKeptStrip: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    backgroundColor: theme.colors.savingsLight,
-    borderWidth: 1,
-    borderColor: theme.colors.cardBorder,
-    borderRadius: theme.radius.lg,
-    paddingVertical: 12,
-    paddingHorizontal: 14,
-  },
-  wealthStripLeft: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-    marginRight: 8,
-  },
-  wealthIconCircle: {
-    width: 30,
-    height: 30,
-    borderRadius: 15,
-    backgroundColor: theme.colors.card,
-    alignItems: 'center',
-    justifyContent: 'center',
-    flexShrink: 0,
-  },
-  wealthTextWrap: {
-    flex: 1,
-  },
-  wealthTitle: {
-    fontSize: 13,
-    fontWeight: '800',
-    color: theme.colors.text,
-    fontVariant: ['tabular-nums'],
-  },
-  wealthSub: {
-    fontSize: 11,
-    color: theme.colors.accent,
-    fontWeight: '600',
-    marginTop: 1,
-  },
-  wealthActionPill: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 4,
-    backgroundColor: theme.colors.card,
-    paddingVertical: 6,
-    paddingHorizontal: 10,
-    borderRadius: theme.radius.pill,
-    flexShrink: 0,
-  },
-  wealthActionText: {
-    fontSize: 11,
-    fontWeight: '700',
-    color: theme.colors.accent,
-  },
-
-  // BLOCK 2: 3 Equal-width Pulse Bento Tiles
-  pulseRow: {
-    flexDirection: 'row',
-    gap: 10,
-  },
-  pulseCard: {
-    flex: 1,
-    backgroundColor: theme.colors.card,
-    borderRadius: theme.radius.lg,
-    padding: 12,
-    borderWidth: 1,
-    borderColor: theme.colors.cardBorder,
-  },
-  pulseIconWrap: {
-    width: 28,
-    height: 28,
-    borderRadius: theme.radius.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginBottom: 8,
-  },
-  pulseLabel: {
-    fontSize: 10,
-    fontWeight: '700',
-    color: theme.colors.textMuted,
-    letterSpacing: 0.5,
-    marginBottom: 4,
-  },
-  pulseValue: {
-    fontSize: 16,
-    fontWeight: '800',
-    color: theme.colors.text,
-    fontVariant: ['tabular-nums'],
-  },
-
-  // Classical Portfolio Snapshot Card
-  portfolioSnapshotCard: {
-    borderRadius: 14,
-    padding: 16,
-    borderWidth: 1,
-  },
-  portfolioTopRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'center',
-  },
-  portfolioTitleWrap: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    flex: 1,
-  },
-  portfolioIconPill: {
-    width: 34,
-    height: 34,
-    borderRadius: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  portfolioCardLabel: {
-    fontSize: 10,
-    fontWeight: '800',
-    letterSpacing: 0.8,
-    marginBottom: 2,
-  },
-  portfolioNetWorth: {
-    fontSize: 20,
-    fontWeight: '800',
-    fontVariant: ['tabular-nums'],
-  },
-  portfolioActionPill: {
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 8,
-  },
-  portfolioActionText: {
-    fontSize: 11,
-    fontWeight: '700',
-  },
-  portfolioHairline: {
-    height: 1,
-    marginVertical: 12,
-  },
-  portfolioStatsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
-  portfolioStatCol: {
-    flex: 1,
-  },
-  portfolioStatLabel: {
-    fontSize: 11,
-    fontWeight: '500',
-    marginBottom: 2,
-  },
-  portfolioStatVal: {
-    fontSize: 13,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  portfolioStatValGain: {
-    fontSize: 12,
-    fontWeight: '700',
-    fontVariant: ['tabular-nums'],
-  },
-  portfolioVertDivider: {
-    width: 1,
-    height: 28,
-    marginHorizontal: 12,
-  },
-
-  // BLOCK 3: Card Blocks & Categories
-  cardBlock: {
-    backgroundColor: theme.colors.card,
-    borderRadius: theme.radius.lg,
-    padding: theme.spacing.lg,
-    borderWidth: 1,
-    borderColor: theme.colors.cardBorder,
-  },
-  cardBlockHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    marginBottom: 14,
-  },
-  cardBlockTitle: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: theme.colors.text,
-    letterSpacing: -0.2,
-  },
-  cardBlockSub: {
-    fontSize: 11,
-    color: theme.colors.textSecondary,
-    marginTop: 2,
-  },
-  cardBlockAction: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: theme.colors.primary,
-  },
-  categoryStack: {
     gap: 12,
   },
-  catItemWrapper: {
-    borderBottomWidth: 1,
-    borderBottomColor: theme.colors.divider,
-    paddingBottom: 10,
+  metricsCard: {
+    paddingVertical: 12,
+    paddingHorizontal: 8,
   },
-  catItemRow: {
+  metricsRow: {
     flexDirection: 'row',
     alignItems: 'center',
   },
-  catIconPill: {
-    width: 32,
-    height: 32,
-    borderRadius: theme.radius.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-    flexShrink: 0,
-  },
-  catContentWrap: {
+  metricCell: {
     flex: 1,
-    marginRight: 8,
-  },
-  catNameAndAmountRow: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
+    minWidth: 0,
     alignItems: 'center',
-    marginBottom: 6,
+    paddingHorizontal: 4,
+    gap: 4,
   },
-  catNameText: {
-    fontSize: 13,
+  metricLabel: {
+    fontSize: 9,
     fontWeight: '700',
-    color: theme.colors.text,
-    flexShrink: 1,
-    marginRight: 8,
+    letterSpacing: 0.7,
+    textTransform: 'uppercase',
   },
-  catAmountText: {
+  metricDivider: {
+    width: 1,
+    height: 28,
+  },
+  sectionCard: {
+    gap: 10,
+  },
+  categoryList: {
+    marginTop: 2,
+  },
+  catBlock: {
+    paddingVertical: 10,
+  },
+  catRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+  },
+  catMiddle: {
+    flex: 1,
+    minWidth: 0,
+    gap: 6,
+  },
+  catTopLine: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  catName: {
+    flex: 1,
+    minWidth: 0,
     fontSize: 13,
-    fontWeight: '700',
-    color: theme.colors.text,
-    fontVariant: ['tabular-nums'],
-    flexShrink: 0,
+    fontWeight: '600',
   },
-  catTrackBar: {
-    height: 5,
-    backgroundColor: theme.colors.cardElevated,
-    borderRadius: 3,
+  catProgressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  catTrack: {
+    flex: 1,
+    height: 4,
+    borderRadius: 2,
     overflow: 'hidden',
   },
-  catTrackFill: {
-    height: 5,
-    borderRadius: 3,
+  catFill: {
+    height: 4,
+    borderRadius: 2,
+  },
+  catPct: {
+    fontSize: 11,
+    fontWeight: '600',
+    fontVariant: ['tabular-nums'],
+    flexShrink: 0,
+    width: 32,
+    textAlign: 'right',
   },
   catChevron: {
-    paddingLeft: 4,
     flexShrink: 0,
   },
-  subAccordionBox: {
+  subList: {
     marginTop: 10,
-    marginLeft: 42,
+    marginLeft: 44,
     paddingLeft: 10,
-    borderLeftWidth: 2,
-    borderLeftColor: theme.colors.border,
-    gap: 8,
+    borderLeftWidth: 1,
+    gap: 6,
   },
   subRow: {
     flexDirection: 'row',
-    justifyContent: 'space-between',
     alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
   },
-  subRowLeft: {
+  subName: {
+    flex: 1,
+    minWidth: 0,
+    fontSize: 12,
+  },
+  subRight: {
     flexDirection: 'row',
     alignItems: 'center',
-    flex: 1,
-    marginRight: 8,
     gap: 6,
-  },
-  subDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-  },
-  subNameText: {
-    fontSize: 12,
-    color: theme.colors.textSecondary,
-    flexShrink: 1,
-  },
-  subAmountText: {
-    fontSize: 12,
-    fontWeight: '600',
-    color: theme.colors.text,
-    fontVariant: ['tabular-nums'],
     flexShrink: 0,
   },
-  subPercentText: {
-    fontSize: 10,
-    color: theme.colors.textMuted,
+  subPct: {
+    fontSize: 11,
+    fontVariant: ['tabular-nums'],
   },
   noSubText: {
     fontSize: 11,
-    color: theme.colors.textMuted,
     fontStyle: 'italic',
   },
-
-  // Transactions list
-  transactionList: {
-    gap: 12,
-  },
-  txRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 4,
-  },
-  txIconBox: {
-    width: 34,
-    height: 34,
-    borderRadius: theme.radius.sm,
-    alignItems: 'center',
-    justifyContent: 'center',
-    marginRight: 10,
-    flexShrink: 0,
-  },
-  txMainInfo: {
-    flex: 1,
-    marginRight: 10,
-  },
-  txTitle: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: theme.colors.text,
-  },
-  txSubtitle: {
-    fontSize: 11,
-    color: theme.colors.textSecondary,
+  entriesList: {
     marginTop: 2,
   },
-  txRightCol: {
-    alignItems: 'flex-end',
-    flexShrink: 0,
-  },
-  txAmount: {
-    fontSize: 14,
-    fontWeight: '800',
-    color: theme.colors.text,
-    fontVariant: ['tabular-nums'],
-  },
-  emptyStateBox: {
+  emptyBox: {
     alignItems: 'center',
-    paddingVertical: 24,
+    paddingVertical: 20,
     gap: 8,
   },
-  emptyStateText: {
-    fontSize: 12,
-    color: theme.colors.textMuted,
+  emptyText: {
+    fontSize: 13,
   },
-  emptyAddBtn: {
+  emptyBtn: {
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    backgroundColor: theme.colors.primary,
-    paddingVertical: 7,
     paddingHorizontal: 14,
-    borderRadius: theme.radius.pill,
+    paddingVertical: 8,
+    borderRadius: 9999,
     marginTop: 4,
   },
-  emptyAddBtnText: {
-    color: '#ffffff',
+  emptyBtnText: {
     fontSize: 12,
     fontWeight: '700',
+  },
+  portfolioCard: {
+    paddingVertical: 12,
+  },
+  portfolioBadge: {
+    width: 36,
+    height: 36,
+    borderRadius: 10,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   errorCard: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-    borderRadius: theme.radius.md,
-    borderWidth: 1,
+    paddingVertical: 12,
   },
   errorCardText: {
     flex: 1,
+    minWidth: 0,
     fontSize: 12,
     fontWeight: '600',
   },
   retryBtn: {
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: theme.radius.sm,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 8,
+    flexShrink: 0,
   },
   retryBtnText: {
-    color: '#ffffff',
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
   },
 });

@@ -6,7 +6,7 @@ import * as Haptics from 'expo-haptics';
 import { ExpenseForm } from '../../../features/expenses/ExpenseForm';
 import { SignInPromptCard } from '../../../components/SignInPromptCard';
 import { useAuth } from '../../../context/AuthContext';
-import { useTheme } from '../../../context/ThemeContext';
+import { useTheme } from '../../../theme';
 import { expenseService, ExpenseItem } from '../../../features/expenses/expenseService';
 
 export default function EditExpenseScreen() {
@@ -49,7 +49,7 @@ export default function EditExpenseScreen() {
       try {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
       } catch {}
-      Alert.alert('Success', 'Expense updated successfully!');
+      Alert.alert('Success', 'Expense updated successfully.');
       router.back();
     }
   };
@@ -65,8 +65,7 @@ export default function EditExpenseScreen() {
   if (loading || authLoading) {
     return (
       <View style={[styles.center, { backgroundColor: colors.background }]}>
-        <ActivityIndicator size="large" color={colors.primary} />
-        <Text style={[styles.loadingText, { color: colors.textSecondary }]}>Loading expense...</Text>
+        <ActivityIndicator size="large" color={colors.primaryInk} />
       </View>
     );
   }
@@ -83,10 +82,17 @@ export default function EditExpenseScreen() {
             style={[styles.btn, { backgroundColor: colors.primary }]}
             onPress={loadExpense}
           >
-            <Text style={styles.btnText}>Retry</Text>
+            <Text style={[styles.btnText, { color: colors.onPrimary }]}>Retry</Text>
           </TouchableOpacity>
           <TouchableOpacity
-            style={[styles.btn, { backgroundColor: colors.cardElevated, borderWidth: 1, borderColor: colors.border }]}
+            style={[
+              styles.btn,
+              {
+                backgroundColor: colors.cardElevated,
+                borderWidth: 1,
+                borderColor: colors.border,
+              },
+            ]}
             onPress={() => router.back()}
           >
             <Text style={[styles.btnText, { color: colors.text }]}>Go Back</Text>
@@ -126,7 +132,6 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   btnText: {
-    color: '#ffffff',
     fontWeight: '700',
     fontSize: 13,
   },

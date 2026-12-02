@@ -9,8 +9,8 @@ import {
 } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
-import { theme } from '../theme/colors';
-import { useTheme } from '../context/ThemeContext';
+import { useTheme } from '../theme';
+import { formatInr } from '../utils/ledger';
 
 interface CelebrationToastProps {
   visible: boolean;
@@ -28,42 +28,37 @@ export const CelebrationToast: React.FC<CelebrationToastProps> = ({
   onDismiss,
 }) => {
   const { colors } = useTheme();
-  const scaleAnim = React.useRef(new Animated.Value(0.8)).current;
+  const scaleAnim = React.useRef(new Animated.Value(0.88)).current;
   const opacityAnim = React.useRef(new Animated.Value(0)).current;
 
   useEffect(() => {
     if (visible) {
       try {
         Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      } catch { }
+      } catch {}
 
       Animated.parallel([
         Animated.spring(scaleAnim, {
           toValue: 1,
-          friction: 6,
+          friction: 7,
           useNativeDriver: true,
         }),
         Animated.timing(opacityAnim, {
           toValue: 1,
-          duration: 250,
+          duration: 220,
           useNativeDriver: true,
         }),
       ]).start();
     } else {
-      scaleAnim.setValue(0.8);
+      scaleAnim.setValue(0.88);
       opacityAnim.setValue(0);
     }
-  }, [visible]);
+  }, [visible, opacityAnim, scaleAnim]);
 
   if (!visible) return null;
 
   return (
-    <Modal
-      transparent
-      animationType="fade"
-      visible={visible}
-      onRequestClose={onDismiss}
-    >
+    <Modal transparent animationType="fade" visible={visible} onRequestClose={onDismiss}>
       <View style={styles.overlay}>
         <Animated.View
           style={[
@@ -76,37 +71,47 @@ export const CelebrationToast: React.FC<CelebrationToastProps> = ({
             },
           ]}
         >
-          {/* Trophy Icon Badge */}
-          <View style={[styles.trophyBadge, { backgroundColor: colors.primaryLight, borderColor: colors.border }]}>
-            <Ionicons name="trophy" size={36} color={colors.accent} />
+          <View
+            style={[
+              styles.trophyBadge,
+              { backgroundColor: colors.savingsLight, borderColor: colors.border },
+            ]}
+          >
+            <Ionicons name="sparkles" size={30} color={colors.savingsPrimary} />
           </View>
 
-          <Text style={[styles.congratsTitle, { color: colors.text }]}>Mindful Win!</Text>
-          <Text style={[styles.amountSaved, { color: colors.savingsPrimary }]}>
-            +₹{amount.toLocaleString('en-IN')} Saved
+          <Text style={[styles.congratsTitle, { color: colors.text }]}>Mindful Saving Recorded</Text>
+          <Text
+            style={[styles.amountSaved, { color: colors.savingsPrimary }]}
+            numberOfLines={1}
+            adjustsFontSizeToFit
+            minimumFontScale={0.75}
+          >
+            +{formatInr(amount)} Saved
           </Text>
 
           <Text style={[styles.reasonText, { color: colors.textSecondary }]} numberOfLines={2}>
             "{title}"
           </Text>
 
-          <View style={[styles.statBox, { backgroundColor: colors.savingsLight, borderColor: colors.cardBorder }]}>
-            <Ionicons name="sparkles" size={16} color={colors.accent} />
+          <View
+            style={[
+              styles.statBox,
+              { backgroundColor: colors.cardElevated, borderColor: colors.cardBorder },
+            ]}
+          >
+            <Ionicons name="shield-checkmark-outline" size={16} color={colors.savingsPrimary} />
             <Text style={[styles.statBoxText, { color: colors.text }]}>
-              You have kept{' '}
-              <Text style={styles.boldText}>
-                ₹{totalSavedThisMonth.toLocaleString('en-IN')}
-              </Text>{' '}
-              in your wealth this month!
+              <Text style={styles.boldText}>{formatInr(totalSavedThisMonth)}</Text> kept this month
             </Text>
           </View>
 
           <TouchableOpacity
             style={[styles.continueBtn, { backgroundColor: colors.primary }]}
             onPress={onDismiss}
-            activeOpacity={0.8}
+            activeOpacity={0.82}
           >
-            <Text style={styles.continueBtnText}>Awesome, Keep Going!</Text>
+            <Text style={[styles.continueBtnText, { color: colors.onPrimary }]}>Continue</Text>
           </TouchableOpacity>
         </Animated.View>
       </View>
@@ -117,7 +122,7 @@ export const CelebrationToast: React.FC<CelebrationToastProps> = ({
 const styles = StyleSheet.create({
   overlay: {
     flex: 1,
-    backgroundColor: 'rgba(0, 0, 0, 0.75)',
+    backgroundColor: 'rgba(18, 20, 23, 0.72)',
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
@@ -125,39 +130,33 @@ const styles = StyleSheet.create({
   card: {
     width: '100%',
     maxWidth: 340,
-    backgroundColor: theme.colors.card,
-    borderRadius: theme.radius.xl,
+    borderRadius: 16,
     padding: 24,
     alignItems: 'center',
     borderWidth: 1,
-    borderColor: theme.colors.cardBorder,
   },
   trophyBadge: {
-    width: 72,
-    height: 72,
-    borderRadius: 36,
-    backgroundColor: theme.colors.primaryLight,
+    width: 64,
+    height: 64,
+    borderRadius: 32,
     alignItems: 'center',
     justifyContent: 'center',
-    marginBottom: 16,
-    borderWidth: 2,
-    borderColor: theme.colors.border,
+    marginBottom: 14,
+    borderWidth: 1,
   },
   congratsTitle: {
-    fontSize: 20,
-    fontWeight: '800',
-    color: theme.colors.text,
+    fontSize: 18,
+    fontWeight: '700',
     marginBottom: 4,
   },
   amountSaved: {
     fontSize: 26,
-    fontWeight: '900',
-    color: theme.colors.savingsPrimary,
+    fontWeight: '800',
+    fontVariant: ['tabular-nums'],
     marginBottom: 8,
   },
   reasonText: {
     fontSize: 13,
-    color: theme.colors.textSecondary,
     fontStyle: 'italic',
     textAlign: 'center',
     marginBottom: 16,
@@ -166,34 +165,32 @@ const styles = StyleSheet.create({
   statBox: {
     flexDirection: 'row',
     alignItems: 'center',
-    backgroundColor: theme.colors.savingsLight,
     paddingVertical: 10,
     paddingHorizontal: 14,
-    borderRadius: 14,
+    borderRadius: 10,
     marginBottom: 20,
     gap: 8,
     borderWidth: 1,
-    borderColor: theme.colors.cardBorder,
+    width: '100%',
   },
   statBoxText: {
     fontSize: 12,
-    color: theme.colors.text,
     flex: 1,
+    fontVariant: ['tabular-nums'],
   },
   boldText: {
     fontWeight: '700',
+    fontVariant: ['tabular-nums'],
   },
   continueBtn: {
-    backgroundColor: theme.colors.savingsPrimary,
     width: '100%',
-    paddingVertical: 14,
-    borderRadius: 14,
+    paddingVertical: 13,
+    borderRadius: 10,
     alignItems: 'center',
     justifyContent: 'center',
   },
   continueBtnText: {
-    color: '#ffffff',
-    fontSize: 15,
+    fontSize: 14,
     fontWeight: '700',
   },
 });
